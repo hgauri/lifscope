@@ -70,8 +70,14 @@ const NONE: Modifiers = Modifiers::NONE;
 const CTRL: Modifiers = Modifiers::COMMAND;
 const CTRL_SHIFT: Modifiers = Modifiers { alt: false, ctrl: false, shift: true, mac_cmd: false, command: true };
 
+/// What the key is called that Windows calls Ctrl.
+pub(super) const CTRL_NAME: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+/// On a Mac F11 shows the desktop.
+const FULL: (Modifiers, Key) = if cfg!(target_os = "macos") { (Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: true, command: true }, Key::F) } else { (NONE, Key::F11) };
+
 /// Keys, the more specific combination first. Those without Ctrl wait while text is being typed.
 pub(super) const KEYS: [(Action, Modifiers, Key); 43] = [
+    (FullScreen, FULL.0, FULL.1),
     (OpenFolder, CTRL_SHIFT, Key::O),
     (OpenFiles, CTRL, Key::O),
     (CopyView, CTRL_SHIFT, Key::C),
@@ -92,7 +98,6 @@ pub(super) const KEYS: [(Action, Modifiers, Key); 43] = [
     (Left, CTRL, Key::B),
     (Bottom, CTRL, Key::J),
     (Right, CTRL, Key::I),
-    (FullScreen, NONE, Key::F11),
     (Shortcuts, NONE, Key::F1),
     (RemoveRegion, NONE, Key::Delete),
     (RemoveRegion, NONE, Key::Backspace),
@@ -135,7 +140,7 @@ impl Action {
             CopyCurves => "Copy curves",
             SaveResults => "Export results as CSV…",
             CopyResults => "Copy results",
-            Quit => "Exit",
+            Quit => if cfg!(target_os = "macos") { "Quit" } else { "Exit" },
             Undo => "Undo region change",
             Redo => "Redo region change",
             RemoveRegion => "Remove region",

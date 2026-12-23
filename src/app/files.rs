@@ -1,4 +1,5 @@
 //! Opening files and the list of what is in them.
+use super::action::CTRL_NAME;
 use super::*;
 use crate::theme::Icon;
 use eframe::egui::{Align2, FontId, Rect, Sense, Stroke, Ui, pos2, vec2};
@@ -198,7 +199,7 @@ impl App {
     pub(super) fn files_panel(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 0.0;
         theme::dock_title(ui, "Explorer", |ui| {
-            if theme::icon_button(ui, Icon::FolderOpen, false, "Open files (Ctrl+O)").clicked() {
+            if theme::icon_button(ui, Icon::FolderOpen, false, &format!("Open files ({CTRL_NAME}+O)")).clicked() {
                 self.open_files(&ui.ctx().clone());
             }
         });

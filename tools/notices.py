@@ -1,4 +1,4 @@
-"""Writes THIRD_PARTY_NOTICES.txt: everything in the Windows program that others made, with its licences.
+"""Writes THIRD_PARTY_NOTICES.txt: everything in the programs for Windows and macOS that others made, with its licences.
 
     python tools/notices.py            write it
     python tools/notices.py --check    fail if it is not up to date
@@ -12,12 +12,12 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "THIRD_PARTY_NOTICES.txt"
-TARGET = "x86_64-pc-windows-msvc"
+TARGETS = ("x86_64-pc-windows-msvc", "aarch64-apple-darwin")
 RULE = "=" * 80
 LICENSES = ROOT / "assets" / "licenses"
 
 HEAD = """LifScope is made with the work of others. This file names all of it that is part of
-the program for Windows, with the licences it comes under. LifScope itself is under
+the programs for Windows and macOS, with the licences it comes under. LifScope itself is under
 the MIT License (LICENSE.txt).
 
 LifScope can use ffmpeg (ffmpeg.org) to write MP4 files if you installed it yourself.
@@ -38,6 +38,19 @@ Eric Firing (viridis), released under CC0.""", "matplotlib.txt"),
 ]
 
 
+# packages without the licence in them, where the standard text is not enough: it is in their repository, or only named
+OBJC2 = ("block2", "dispatch2", "objc-sys", "objc2")
+
+
+def of_repository(name):
+    if name == "dispatch":
+        mit = tidy((LICENSES / "objc2.txt").read_text(encoding="utf-8"))
+        return "By Steven Sheldon, who names the MIT License in the package.\n\n" + mit[mit.index("Permission is hereby granted"):]
+    if name in OBJC2 or name.startswith("objc2-"):
+        return tidy((LICENSES / "objc2.txt").read_text(encoding="utf-8"))
+    return None
+
+
 def run(*args):
     return subprocess.run(["cargo", *args, "--locked"], cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
@@ -48,8 +61,8 @@ def tidy(text):
 
 def packages():
     """Name, version, licence, place and folder of every package that is linked into the program."""
-    used = {tuple(line.split()[:2]) for line in run("tree", "--target", TARGET, "--edges", "normal", "--prefix", "none", "--format", "{p}").splitlines() if line}
-    all_of = json.loads(run("metadata", "--format-version", "1", "--filter-platform", TARGET))["packages"]
+    used = {tuple(line.split()[:2]) for t in TARGETS for line in run("tree", "--target", t, "--edges", "normal", "--prefix", "none", "--format", "{p}").splitlines() if line}
+    all_of = json.loads(run("metadata", "--format-version", "1"))["packages"]
     found = [p for p in all_of if (p["name"], "v" + p["version"]) in used and p["name"] != "lifscope"]
     # packages that only run while the program is built are not part of it
     return sorted((p for p in found if not any("proc-macro" in t["kind"] for t in p["targets"])), key=lambda p: (p["name"].lower(), p["version"]))
@@ -63,7 +76,8 @@ def texts(p):
     files = [f for f in files if f not in notices]
     if " OR " in p["license"].replace("/", " OR ") and " AND " not in p["license"]:
         files = [f for f in files if "mit" in f.name.lower()][:1] or files
-    return [tidy(f.read_text(encoding="utf-8", errors="replace")) for f in files + notices]
+    found = [tidy(f.read_text(encoding="utf-8", errors="replace")) for f in files + notices]
+    return found or [t for t in [of_repository(p["name"])] if t]
 
 
 def main():

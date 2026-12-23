@@ -1,4 +1,5 @@
 //! Series and regions compared by one number each: the value of every curve at the plane shown.
+use super::action::CTRL_NAME;
 use super::chart::{Cell, Row, Sheet};
 use super::*;
 use crate::compare::{self, Bar, Chart, DARK, Ink, Item, PAPER, SCREEN, chart_svg, grouped};
@@ -83,7 +84,7 @@ impl App {
         if items.len() < 2 {
             self.shown.sheet = Sheet::default();
             let r = self.rest(ui);
-            ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink(14.0)), |ui| theme::hint(ui, "Compare series or regions by one number each: the mean intensity of an image, or the value of a curve at the plane shown. Hold Ctrl and click more series in the explorer, or draw more regions."));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink(14.0)), |ui| theme::hint(ui, &format!("Compare series or regions by one number each: the mean intensity of an image, or the value of a curve at the plane shown. Hold {CTRL_NAME} and click more series in the explorer, or draw more regions.")));
             return;
         }
         egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 5)).show(ui, |ui| {

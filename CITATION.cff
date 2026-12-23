@@ -5,7 +5,7 @@ type: software
 authors:
   - family-names: Gauri
     given-names: Hashir
-version: 1.1.0
+version: 1.2.0
 date-released: 2026-12-23
 license: MIT
 repository-code: https://github.com/hgauri/lifscope

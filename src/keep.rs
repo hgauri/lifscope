@@ -32,7 +32,21 @@ impl Drop for Originals {
 
 /// Whether a path, however it is written, leads to a file that is open.
 pub fn is_original(path: &Path) -> bool {
-    std::fs::canonicalize(path).is_ok_and(|p| OPEN.lock().unwrap().contains(&p))
+    std::fs::canonicalize(path).is_ok_and(|p| OPEN.lock().unwrap().iter().any(|o| *o == p || same(o, &p)))
+}
+
+/// Two names for one file, such as "Scan.lif" and "scan.lif" on a Mac, where the disk takes them for the same.
+#[cfg(unix)]
+fn same(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |p: &Path| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+    id(a).is_some_and(|i| Some(i) == id(b))
+}
+
+/// On Windows a complete path is always spelled as on the disk.
+#[cfg(not(unix))]
+fn same(_: &Path, _: &Path) -> bool {
+    false
 }
 
 /// A file on its way: it has another name until `done`, and is removed if it never gets there.

@@ -304,3 +304,16 @@ fn pixel_kinds_are_as_expected() {
     let f = czi::open(&made("czi/hyper.czi")).unwrap();
     assert_eq!((f.series[0].planes(), f.series[0].times(), f.series[0].pixel(0)), (4, 3, Pixel::U16));
 }
+
+#[cfg(unix)]
+#[test]
+fn another_name_of_an_open_original_is_known() {
+    let d = Dir::new("names");
+    let (p, link, upper) = (d.0.join("scan.png"), d.0.join("link.png"), d.0.join("SCAN.png"));
+    std::fs::copy(made("images/gray.png"), &p).unwrap();
+    std::fs::hard_link(&p, &link).unwrap();
+    let _open = lifscope::keep::Originals::new(&[&p]);
+    assert!(lifscope::keep::is_original(&p) && lifscope::keep::is_original(&link));
+    // the disk of a Mac does not tell upper from lower case, unlike that of Linux
+    assert_eq!(lifscope::keep::is_original(&upper), upper.exists());
+}

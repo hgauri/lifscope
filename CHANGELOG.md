@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.0] - 2026-12-23
+### Added
+- **A version for Macs with an Apple processor** (M1 or later, macOS 11 or later), as `LifScope.app` in a ZIP file of its own. It does the same as the one for Windows. Shortcuts use Cmd instead of Ctrl, and full screen is Ctrl+Cmd+F.
+- On a Mac, ffmpeg is also found where Homebrew and MacPorts put it.
+### Changed
+- An open recording is recognised under any other name it has on the disk, also on disks that do not tell upper from lower case.
+
 ## [1.1.0] - 2026-12-23
 What an audit of 1.0.0 found. **Some numbers change:** means of regions that hold gaps between tiles, see below.
 ### Changed
