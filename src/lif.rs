@@ -163,6 +163,13 @@ impl Series {
         if self.kind() == Kind::Time { 1 } else { self.dim(T).map_or(1, |d| d.n) }
     }
 
+    /// Seconds since the first time point, if the file says.
+    pub fn time_of(&self, t: usize) -> Option<f64> {
+        let d = self.dim(T)?;
+        let v = self.stamps.clone().or_else(|| (d.unit == "s" && d.length > 0.0).then(|| d.values()))?;
+        Some(v.get(t)? - v[0])
+    }
+
     pub fn tile_size(&self) -> (usize, usize) {
         (self.dim(X).map_or(1, |d| d.n), self.dim(Y).map_or(1, |d| d.n))
     }

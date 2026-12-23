@@ -64,7 +64,7 @@ impl App {
             }
             if times > 1 {
                 let mut t = self.looks[s].t;
-                let place = if series.kind() == Kind::Time { String::new() } else { "time point".into() };
+                let place = series.time_of(t).map_or("time point".into(), clock);
                 self.steps(ui, "T", &mut t, times, true, place);
                 self.look(s).t = t;
             }

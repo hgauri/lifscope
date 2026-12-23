@@ -10,6 +10,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - An image of more than 400 megapixels opens from a reduced copy in the file, and its metadata say so.
 - A file that is damaged, or packed in a way that cannot be read, gives a message instead of a black image.
 ### Changed
+- The slider for time points of z-stacks and lambda scans shows the time, where the file records it.
+- An export that fails names each reason once instead of once per series, and makes the folder if it is missing.
 - The colours of TIFF channels can be orange, where it was yellow or red before.
 
 ## [0.62.0] - 2026-12-23

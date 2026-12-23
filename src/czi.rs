@@ -620,6 +620,7 @@ impl Notes {
                 facts: vec![],
             };
             d.facts.extend(text(*c, "Fluor").or_else(|| text(*look?, "DyeName")).filter(|f| Some(f) != d.name.as_ref()));
+            d.facts.extend(number(*c, "EmissionWavelength").filter(|v| *v > 0.0).map(|v| format!("emission {} nm", crate::math::fmt(v))));
             d.facts.extend(d.window.map(|(a, b)| format!("detection {}–{} nm", crate::math::fmt(a), crate::math::fmt(b))));
             d.facts.extend(d.laser.map(|l| format!("laser {} nm", crate::math::fmt(l))));
             // recorded in nanoseconds
