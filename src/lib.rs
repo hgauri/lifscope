@@ -1,8 +1,10 @@
 //! LifScope: Leica .lif files and image stacks: lambda scans, channels, z-stacks and time series.
 #![allow(clippy::type_complexity)]
 pub mod app;
+pub mod beads;
 pub mod data;
 mod demo;
+pub mod diffusion;
 pub mod export;
 pub mod gpu;
 pub mod lif;

@@ -73,9 +73,9 @@ impl App {
     }
 
     pub(super) fn open_sample(&mut self, ctx: &egui::Context) {
-        let path = std::env::temp_dir().join("LifScope sample.lif");
+        let path = std::env::temp_dir().join(concat!("LifScope ", env!("CARGO_PKG_VERSION"))).join("LifScope sample.lif");
         if !path.exists()
-            && let Err(e) = crate::sample::write(&path) {
+            && let Err(e) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| crate::sample::write(&path)) {
                 return self.say(format!("The sample could not be written: {e}"), true);
             }
         self.load(vec![vec![path]]);
