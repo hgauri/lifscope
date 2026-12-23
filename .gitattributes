@@ -2,5 +2,6 @@
 * text=auto
 *.sh text eol=lf
 *.exe binary
+*.icns binary
 *.czi binary
 *.txt text eol=lf

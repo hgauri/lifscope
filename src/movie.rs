@@ -25,12 +25,17 @@ impl Format {
     }
 }
 
-/// The ffmpeg program on the PATH, or where it is usually put on Windows. A file that only lies next to this program is not
+/// The ffmpeg program on the PATH, or where it is usually put: a Mac program does not see the PATH of the terminal. A file that only lies next to this program is not
 /// trusted: in a folder of downloads it could be anything.
 pub fn ffmpeg() -> Option<PathBuf> {
     let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let usual = [r"C:\ffmpeg\ffmpeg.exe", r"C:\ffmpeg\bin\ffmpeg.exe", r"C:\Program Files\ffmpeg\bin\ffmpeg.exe"].map(PathBuf::from);
+    let usual = if cfg!(target_os = "macos") {
+        ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"]
+    } else {
+        [r"C:\ffmpeg\ffmpeg.exe", r"C:\ffmpeg\bin\ffmpeg.exe", r"C:\Program Files\ffmpeg\bin\ffmpeg.exe"]
+    }
+    .map(PathBuf::from);
     std::env::split_paths(&path).filter(|p| p.is_absolute()).map(|p| p.join(name)).chain(usual).find(|p| p.is_file())
 }
 

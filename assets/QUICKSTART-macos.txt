@@ -1,0 +1,29 @@
+LifScope: a viewer for Leica .lif files, Zeiss .czi files and image stacks
+
+For Macs with an Apple processor (M1 or later) and macOS 11 or later. It does not
+run on Macs with an Intel processor.
+
+1. Before you open it, compare the SHA-256 of the ZIP file with the one on the page
+   you got it from. In Terminal:   shasum -a 256 <name of the ZIP file>
+   If they differ, delete it.
+2. Move LifScope to the Applications folder and open it.
+   It is not signed by a developer registered with Apple, and Apple has not checked
+   it, so macOS refuses to open a downloaded copy. Apple explains what that means,
+   and how to allow a single app that you trust:
+   https://support.apple.com/guide/mac-help/mh40616/mac
+   On a managed Mac, ask your IT department first.
+3. Drop files or a folder on the window, or choose File > Open the sample.
+4. Drag on the image to measure a region. Help > Keyboard and mouse lists the keys.
+
+Files open from inside LifScope or by dropping them on its window. A double-click in
+Finder does not open them.
+
+Copy recordings from network drives or USB sticks to a local disk before you open
+them. Your files are only read, never changed.
+
+Settings and recent files are kept in ~/Library/Application Support/LifScope
+(File > Clear history). To remove LifScope, delete the app and that folder.
+
+MP4 movies need ffmpeg (ffmpeg.org), which is not included. AVI and GIF do not.
+
+https://github.com/hgauri/lifscope

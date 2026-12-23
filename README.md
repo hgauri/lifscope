@@ -7,7 +7,7 @@
 
 ![A lambda scan of beads with two dyes: the scan in its true colours, two regions, and their emission spectra under a strip of band images](docs/images/lambda-scan.png)
 
-LifScope opens files from Leica and Zeiss microscopes without LAS X or ZEN. Draw a region and read its emission spectrum, intensity over time or depth profile at once, turn a z-stack in 3D, and save figures and numbers. It is one 9 MB Windows program, written in Rust, with nothing to install.
+LifScope opens files from Leica and Zeiss microscopes without LAS X or ZEN. Draw a region and read its emission spectrum, intensity over time or depth profile at once, turn a z-stack in 3D, and save figures and numbers. It is one small program for Windows and for Macs with an Apple processor, written in Rust, with nothing to install.
 
 [**Download**](../../releases) · [Quick start](#quick-start) · [What has changed](CHANGELOG.md)
 
@@ -41,17 +41,20 @@ LifScope opens files from Leica and Zeiss microscopes without LAS X or ZEN. Draw
 
 ## Quick start
 
-1. Download the ZIP file of the newest version from [Releases](../../releases), extract it, and start `LifScope.exe`. There is nothing to install.
+1. Download the ZIP file for your system from [Releases](../../releases) and [check it](#before-the-first-start): `windows-x64`, or `macos-arm64` for Macs with an M1 or later. Extract it and start `LifScope.exe`, or move `LifScope` to your Applications folder.
 2. Drop `.lif` or `.czi` files, images or a folder on the window. No data at hand? Choose *File > Open the sample*.
 3. Drag on the image to measure a region.
 
-It needs 64-bit Windows 10 or later and a graphics driver with OpenGL 3.3. Movies as MP4 also need [ffmpeg](https://ffmpeg.org), which is not part of LifScope: the export window shows which copy it found, and lets you choose another. AVI and GIF movies do not need it.
+It needs 64-bit Windows 10 or later with a graphics driver for OpenGL 3.3, or macOS 11 or later on an Apple processor. Macs with an Intel processor are not supported. Movies as MP4 also need [ffmpeg](https://ffmpeg.org), which is not part of LifScope: the export window shows which copy it found, and lets you choose another. AVI and GIF movies do not need it.
 
-**Before the first start, check the download.** The program is not signed, so Windows cannot tell who made it and may say so. Get it only from the Releases page of this repository, and compare its SHA-256 with the one published there:
+### Before the first start
 
-    Get-FileHash LifScope-1.1.0-windows-x64.zip
+The program is not signed by a registered developer, so neither Windows nor macOS can tell who made it. Get it only from the Releases page of this repository, and compare its SHA-256 with the one published there. If the two differ, delete the file.
 
-If the two differ, delete the file. If your computer is managed by your institute, ask its IT department before you run a program that is not signed. You can also [build it yourself](#build-from-source).
+    Get-FileHash LifScope-1.2.0-windows-x64.zip            # Windows, in PowerShell
+    shasum -a 256 LifScope-1.2.0-macos-arm64.zip           # macOS, in Terminal
+
+Windows may warn you. macOS refuses to open a downloaded copy that Apple has not checked; Apple explains [what that means and how to allow a single app that you trust](https://support.apple.com/guide/mac-help/mh40616/mac). If your computer is managed by your institute, ask its IT department first. You can also [build it yourself](#build-from-source).
 
 **Copy recordings to a local disk before you open them.** The file is read while you work, so a network drive or USB stick that disconnects can end the program. Your recording is not changed by that.
 
@@ -62,7 +65,7 @@ If the two differ, delete the file. If your computer is managed by your institut
 | Go to a wavelength, depth or time | Slider below the image, click on the graph, or arrow keys |
 | Combine a range of images | Shift and drag on the graph |
 | Zoom, move | Scroll; hold Space and drag |
-| Compare series | Ctrl and click in the explorer, or Shift and click for all in between |
+| Compare series | Ctrl (on a Mac Cmd) and click in the explorer, or Shift and click for all in between |
 | Export many series | *File > Export several series* |
 | Switch the view | 1 one image, 2 gallery, 3 projection, 4 3D |
 
@@ -77,7 +80,7 @@ F1 lists every shortcut.
 
 ## What LifScope keeps on your computer
 
-LifScope does not use the network and sends nothing. In `%APPDATA%\LifScope` it keeps your settings, the paths of recent files, and the regions, background and display ranges you set in each file. *File > Clear history* removes the paths and regions; without *File > Remember files and regions* they are not kept at all.
+LifScope does not use the network and sends nothing. In `%APPDATA%\LifScope`, on a Mac in `~/Library/Application Support/LifScope`, it keeps your settings, the paths of recent files, and the regions, background and display ranges you set in each file. *File > Clear history* removes the paths and regions; without *File > Remember files and regions* they are not kept at all.
 
 ## Build from source
 
@@ -86,13 +89,13 @@ With [Rust](https://rustup.rs) installed, in a copy of this repository:
     cargo run --release            # or: cargo run --release -- scan.lif folder
     cargo test
 
-The program is then in `target/release`. It also builds and runs on Linux. macOS has not been tried.
+The program is then in `target/release`. It also builds and runs on Linux.
 
 Scripted checks of the window (`LIFSCOPE_DEMO`, `src/demo.rs`) are in debug builds and in those made with `--features script`, not in released programs. `lifscope --check` measures the built-in sample without opening a window and ends with code 0 if the result is right.
 
 ## What it does not do
 
-It does not read `.lof` or `.xlef`, nor `.czi` recordings split over several files. A `.czi` image of more than 400 megapixels opens from a reduced copy in the file, and its metadata say so. Files on a network drive or USB stick should be copied first (see above). Beads have to be round; there are no polygon regions, phasor plots or annotations.
+On a Mac, files open from inside LifScope or by dropping them on its window, not by a double-click in Finder. It does not read `.lof` or `.xlef`, nor `.czi` recordings split over several files. A `.czi` image of more than 400 megapixels opens from a reduced copy in the file, and its metadata say so. Files on a network drive or USB stick should be copied first (see above). Beads have to be round; there are no polygon regions, phasor plots or annotations.
 
 ## Why it is fast
 

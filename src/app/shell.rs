@@ -1,5 +1,5 @@
 //! The frame around the image: menus, toolbar, status bar, dialogs, and which docks are open.
-use super::action::{Action, KEYS};
+use super::action::{Action, CTRL_NAME, KEYS};
 use super::*;
 use crate::theme::Icon;
 use eframe::egui::{Align, Layout as Flow, RichText, Ui, vec2};
@@ -253,6 +253,7 @@ impl App {
                             for (i, a) in all.iter().enumerate() {
                                 line(&mut c[i / half], a.label().trim_end_matches('…'), a.keys(ctx));
                             }
+                            let click = format!("{CTRL_NAME}+click a series");
                             for (how, what) in [
                                 ("Drag on image", "New region"),
                                 ("Drag in region", "Move it"),
@@ -265,7 +266,7 @@ impl App {
                                 ("Right-click", "More actions"),
                                 ("Click the graph", "Go to that point"),
                                 ("Shift+drag graph", "Combine a range"),
-                                ("Ctrl+click a series", "Compare it"),
+                                (click.as_str(), "Compare it"),
                                 ("Shift+click a series", "Compare all up to it"),
                                 ("Drag in 3D", "Turn"),
                                 ("Shift+drag in 3D", "Move"),

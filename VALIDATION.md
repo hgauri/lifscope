@@ -1,6 +1,6 @@
 # Validation
 
-What is checked, against what, and what is not. All tests run with `cargo test`, and on Windows for every change (`.github/workflows/ci.yml`). Files and data in the tests are made up; none are research data.
+What is checked, against what, and what is not. All tests run with `cargo test`, and on Windows and macOS (Apple processor) for every change (`.github/workflows/ci.yml`). Files and data in the tests are made up; none are research data.
 
 ## Against independent references
 

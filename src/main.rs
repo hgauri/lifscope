@@ -20,7 +20,8 @@ fn main() -> eframe::Result {
             .with_title(concat!("LifScope ", env!("CARGO_PKG_VERSION")))
             .with_inner_size([1500.0, 920.0])
             .with_min_inner_size([820.0, 480.0])
-            .with_icon(lifscope::icon())
+            // a Mac shows the icon of the app bundle
+            .with_icon(if cfg!(target_os = "macos") { egui::IconData::default() } else { lifscope::icon() })
             .with_drag_and_drop(true),
         // for checks that must not touch the settings of whoever uses this computer
         persistence_path: settings,

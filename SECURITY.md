@@ -8,4 +8,4 @@ Only the newest version is corrected. This is a project of one person, so there 
 
 **Downloads.** The only official ones are on the Releases page of this repository, each with a SHA-256. They are not signed.
 
-**Known limits.** Files are mapped into memory. If a network drive or USB stick disconnects while a file on it is open, Windows ends the program; copy recordings to a local disk first. For MP4 movies LifScope starts the ffmpeg whose path the export window shows.
+**Known limits.** Files are mapped into memory. If a network drive or USB stick disconnects while a file on it is open, the system ends the program; copy recordings to a local disk first. For MP4 movies LifScope starts the ffmpeg whose path the export window shows.

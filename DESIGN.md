@@ -26,7 +26,7 @@ metadata   |--------------------------------------|  lanthanide lines
 status bar: pointer, progress, messages     size, depth, pixel size, zoom
 ```
 
-Properties show only what applies to the series and the view. In 3D they become rendering, camera, clipping and overlays. Docks resize by their edge and close with Ctrl+B, Ctrl+J and Ctrl+I. Sizes and folded sections are kept between runs.
+Properties show only what applies to the series and the view. In 3D they become rendering, camera, clipping and overlays. Docks resize by their edge and close with Ctrl+B, Ctrl+J and Ctrl+I (Cmd on a Mac). Sizes and folded sections are kept between runs.
 
 ## Colour
 
@@ -64,7 +64,7 @@ Sentence case. No heading is larger than `TITLE`. Saved figures keep IBM Plex, s
 
 ## Space and shape
 
-A 4-point grid: gaps of 4, 8 and 12. Controls are 26 high, dock heads 28, the toolbar 32, list rows 24. Corners have a radius of 3, borders are 1 wide, and only menus and dialogs cast a shadow. Sizes are in points, so they follow the scaling set in Windows.
+A 4-point grid: gaps of 4, 8 and 12. Controls are 26 high, dock heads 28, the toolbar 32, list rows 24. Corners have a radius of 3, borders are 1 wide, and only menus and dialogs cast a shadow. Sizes are in points, so they follow the scaling set in Windows or macOS.
 
 ## Icons
 
