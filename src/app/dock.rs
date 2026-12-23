@@ -50,11 +50,9 @@ impl App {
     fn results_table(&mut self, ui: &mut Ui, s: &SeriesRef) {
         let full = ui.available_rect_before_wrap();
         let kind = s.get().kind();
-        let unit = match kind {
-            Kind::Lambda => " (nm)",
-            Kind::Time => " (s)",
-            Kind::Stack => " (µm)",
-            Kind::Image => "",
+        let unit = match s.get().unit() {
+            "" => String::new(),
+            u => format!(" ({u})"),
         };
         let text = profile::peak_table(&self.lines, '\t');
         let mut rows = text.lines().map(|l| l.split('\t').collect::<Vec<_>>());

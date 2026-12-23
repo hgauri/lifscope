@@ -138,7 +138,8 @@ impl Look {
             on[0] = true;
         }
         let channels = (0..s.channels.len())
-            .map(|c| Channel { on: on[c], lut: lut(c), lo: 0.0, hi: s.full_scale(c) as f32, auto: true })
+            // a photograph is shown as it is
+            .map(|c| Channel { on: on[c], lut: lut(c), lo: 0.0, hi: s.full_scale(c) as f32, auto: lut(c) < lut::PHOTO })
             .collect();
         Look { k: 0, t: 0, chosen: false, channels, regions: vec![], picked: None, backdrop: None, band: (n / 4, (n / 2).max(n / 4)), combine: Combine::Mean, solo: None }
     }
@@ -220,7 +221,8 @@ impl Default for Settings {
 
 enum News {
     Opened(PathBuf, Result<Lif, String>),
-    Folder(PathBuf, Vec<PathBuf>),
+    /// What a folder holds: the files to open, and how many images were left out next to them.
+    Folder(PathBuf, Vec<PathBuf>, usize),
     Saved(Result<String, String>),
     Progress(f32),
 }
@@ -456,12 +458,14 @@ impl App {
                     self.opening -= 1;
                     self.say(format!("{}: {e}", path.file_name().unwrap_or_default().to_string_lossy()), true);
                 }
-                News::Folder(path, found) => {
+                News::Folder(path, found, left) => {
                     self.opening -= 1;
                     if found.is_empty() {
-                        self.say(format!("No .lif files in {}", path.display()), true);
+                        self.say(format!("No .lif files or images in {}", path.display()), true);
+                    } else if left > 0 {
+                        self.say(format!("Opened the .lif files in {}. The folder also has {left} image files; drop them on the window to open them.", files::name_of(&path)), false);
                     }
-                    self.load(found);
+                    self.load(crate::pictures::groups(found));
                 }
                 News::Progress(p) => self.saving = Some(p),
                 News::Saved(r) => {
@@ -720,7 +724,9 @@ impl App {
         match (s.kind(), s.axis().map(|d| d.id)) {
             (Kind::Lambda, Some(crate::lif::LAMBDA_EX)) => "Excitation wavelength (nm)",
             (Kind::Lambda, _) => "Emission wavelength (nm)",
+            (Kind::Stack, _) if s.unit().is_empty() => "Plane",
             (Kind::Stack, _) => "Depth (µm)",
+            (Kind::Time, _) if s.unit().is_empty() => "Frame",
             (Kind::Time, _) => "Time (s)",
             _ => "Channel",
         }
@@ -739,6 +745,8 @@ impl App {
     fn plane_name(s: &Series, xs: &[f64], k: usize) -> String {
         match s.kind() {
             Kind::Lambda => format!("{} nm", crate::math::fmt(xs[k])),
+            Kind::Stack if s.unit().is_empty() => format!("Plane {}", k + 1),
+            Kind::Time if s.unit().is_empty() => format!("Frame {}", k + 1),
             Kind::Stack => format!("{} µm", crate::math::fmt(xs[k])),
             Kind::Time => clock(xs[k]),
             Kind::Image => String::new(),

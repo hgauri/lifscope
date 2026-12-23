@@ -56,6 +56,8 @@ pub struct Channel {
     /// Detector name and detection window, when the file records one detector per channel.
     pub detector: Option<String>,
     pub window: Option<(f64, f64)>,
+    /// The highest value, where the type of the numbers does not say it.
+    pub full: Option<f64>,
 }
 
 /// How a series is browsed: the dimension its planes are laid out along.
@@ -98,6 +100,8 @@ pub struct Series {
     pub details: Vec<(String, String)>,
     /// Stitched layout of a tile scan: top-left pixel of every tile, then the whole (height, width).
     pub mosaic: Option<(Vec<(usize, usize)>, (usize, usize))>,
+    /// Where every plane starts, channel by channel, then z, then t, if they are not evenly spaced.
+    pub starts: Option<Vec<usize>>,
 }
 
 impl Series {
@@ -140,6 +144,16 @@ impl Series {
         self.axis().map_or(1, |d| d.n)
     }
 
+    /// The unit of the axis; empty when the file gives no step and the planes are only numbered.
+    pub fn unit(&self) -> &'static str {
+        match self.axis() {
+            Some(d) if d.is_lambda() => "nm",
+            Some(d) if d.id == Z && d.unit == "m" => "µm",
+            Some(d) if d.id == T && (d.unit == "s" || self.stamps.is_some()) => "s",
+            _ => "",
+        }
+    }
+
     /// Time points of a series whose planes run along another axis.
     pub fn times(&self) -> usize {
         if self.kind() == Kind::Time { 1 } else { self.dim(T).map_or(1, |d| d.n) }
@@ -171,7 +185,13 @@ impl Series {
     /// Highest value the detector can record.
     pub fn full_scale(&self, ch: usize) -> f64 {
         let c = &self.channels[ch];
-        if c.float { 1.0 } else { ((1u64 << c.resolution.clamp(1, 16)) - 1) as f64 }
+        if let Some(v) = c.full {
+            v
+        } else if c.float {
+            1.0
+        } else { 
+            ((1u64 << c.resolution.clamp(1, 16)) - 1) as f64
+        }
     }
 
     /// One image: channel, position along the axis, time point. Borrowed from the file when the pixels lie in order there.
@@ -193,6 +213,7 @@ impl Series {
     fn tile<'a>(&self, map: &'a [u8], ch: usize, k: usize, t: usize, m: usize) -> Cow<'a, [u8]> {
         let axis = self.axis().map(|d| d.id);
         let mut start = self.offset + self.channels[ch].inc;
+        let (mut iz, mut it) = (0, 0);
         for d in &self.dims {
             let i = if Some(d.id) == axis {
                 k
@@ -204,10 +225,20 @@ impl Series {
                 0
             };
             start += i.min(d.n - 1) * d.inc;
+            match d.id {
+                Z => iz = i.min(d.n - 1),
+                T => it = i.min(d.n - 1),
+                _ => {}
+            }
+        }
+        if let Some(v) = &self.starts {
+            start = v[(it * self.dim(Z).map_or(1, |d| d.n) + iz) * self.channels.len() + ch];
         }
         let bpp = self.pixel(ch).bytes();
         let (w, h) = self.tile_size();
-        let (sx, sy) = (self.dim(X).map_or(bpp, |d| d.inc), self.dim(Y).map_or(w * bpp, |d| d.inc));
+        // a step of 0 stands for pixels right after each other
+        let step = |id, close| self.dim(id).map(|d| d.inc).filter(|i| *i > 0).unwrap_or(close);
+        let (sx, sy) = (step(X, bpp), step(Y, w * bpp));
         if sx == bpp && (sy == w * bpp || h == 1) {
             return Cow::Borrowed(&map[start..start + w * h * bpp]);
         }
@@ -227,7 +258,13 @@ impl Series {
     }
 
     /// Every byte the dimensions can reach lies inside the memory block (a damaged header must not read past it).
-    fn in_bounds(&self, file_len: usize) -> bool {
+    pub(crate) fn in_bounds(&self, file_len: usize) -> bool {
+        if let Some(v) = &self.starts {
+            let (w, h) = self.tile_size();
+            let step = |id| self.dim(id).map_or(0, |d| d.inc);
+            let each = self.channels.len() * [Z, T].iter().map(|i| self.dim(*i).map_or(1, |d| d.n)).product::<usize>();
+            return v.len() == each && v.iter().enumerate().all(|(i, at)| at + (w - 1) * step(X) + (h - 1) * step(Y) + self.pixel(i % self.channels.len()).bytes() <= file_len);
+        }
         let reach = |c: usize| self.dims.iter().try_fold(self.channels[c].inc, |s, d| s.checked_add((d.n - 1).checked_mul(d.inc)?));
         self.offset.checked_add(self.size).is_some_and(|end| end <= file_len)
             && self.dims.iter().all(|d| d.n > 0)
@@ -235,10 +272,29 @@ impl Series {
     }
 }
 
+/// The bytes the planes are read from: the file itself, or images unpacked into memory.
+pub enum Bytes {
+    Map(Mmap),
+    Own(Vec<u8>),
+}
+
+impl std::ops::Deref for Bytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Bytes::Map(m) => m,
+            Bytes::Own(v) => v,
+        }
+    }
+}
+
+/// An opened file with its series.
 pub struct Lif {
     pub path: PathBuf,
     pub series: Vec<Arc<Series>>,
-    pub map: Mmap,
+    pub map: Bytes,
+    /// A PNG, JPEG or TIFF file rather than a .lif.
+    pub picture: bool,
 }
 
 struct Reader<'a>(&'a [u8], usize);
@@ -304,7 +360,7 @@ impl Lif {
             .filter(|s| s.in_bounds(map.len()))
             .map(Arc::new)
             .collect();
-        Ok(Lif { path: path.into(), series, map })
+        Ok(Lif { path: path.into(), series, map: Bytes::Map(map), picture: false })
     }
 
     pub fn file_name(&self) -> String {
@@ -350,6 +406,7 @@ fn parse_series(el: Node, blocks: &HashMap<String, (usize, usize)>) -> Option<Se
                 lut: c.attribute("LUTName").unwrap_or("").into(),
                 detector: None,
                 window: None,
+                full: None,
             })
         })
         .collect::<Option<_>>()?;
@@ -390,6 +447,7 @@ fn parse_series(el: Node, blocks: &HashMap<String, (usize, usize)>) -> Option<Se
         stamps: stamps(img).and_then(|v| per_frame(v, frames)),
         details: vec![],
         mosaic,
+        starts: None,
     };
     s.details = details(el, &s, &active);
     Some(s)
@@ -577,8 +635,13 @@ fn details(el: Node, s: &Series, active: &[&Detector]) -> Vec<(String, String)> 
     out
 }
 
-/// The .lif files of a folder and its subfolders in natural order; hidden folders and the viewer's own exports are skipped.
+/// The .lif files of a folder and its subfolders.
 pub fn find_lifs(folder: &Path) -> Vec<PathBuf> {
+    find_files(folder, |p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lif")))
+}
+
+/// Files of a folder and its subfolders in natural order; hidden folders and the viewer's own exports are skipped.
+pub fn find_files(folder: &Path, keep: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let mut out = vec![];
     let mut todo = vec![folder.to_path_buf()];
     while let Some(dir) = todo.pop() {
@@ -589,7 +652,7 @@ pub fn find_lifs(folder: &Path) -> Vec<PathBuf> {
                 if !name.starts_with('.') && name != "export" {
                     todo.push(p);
                 }
-            } else if name.ends_with(".lif") && out.len() < 2000 {
+            } else if keep(&p) && !name.starts_with('.') && out.len() < 2000 {
                 out.push(p);
             }
         }

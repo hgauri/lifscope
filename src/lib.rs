@@ -1,4 +1,4 @@
-//! LifScope: Leica .lif lambda scans, z-stacks and time series.
+//! LifScope: Leica .lif files and image stacks: lambda scans, channels, z-stacks and time series.
 #![allow(clippy::type_complexity)]
 pub mod app;
 pub mod data;
@@ -8,9 +8,11 @@ pub mod gpu;
 pub mod lif;
 pub mod lut;
 pub mod math;
+pub mod pictures;
 pub mod profile;
 pub mod sample;
 mod theme;
+pub mod tiff;
 
 /// The window icon: the bands of a lambda scan, tall where the light is.
 pub fn icon() -> eframe::egui::IconData {

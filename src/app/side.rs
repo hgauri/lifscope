@@ -97,7 +97,7 @@ impl App {
                         return;
                     }
                 }
-                let names: Vec<(usize, &str)> = lut::NAMES.iter().copied().enumerate().filter(|(j, _)| wave || *j != lut::WAVELENGTH).collect();
+                let names: Vec<(usize, &str)> = lut::NAMES.iter().copied().enumerate().filter(|(j, _)| if *j == lut::WAVELENGTH { wave } else { *j < lut::PHOTO || c.lut >= lut::PHOTO }).collect();
                 if !band {
                     let full = series.full_scale(i) as f32;
                     let auto = ranges.get(i).copied().flatten();
@@ -312,10 +312,10 @@ impl App {
         };
         ui.spacing_mut().item_spacing.y = 1.0;
         ui.spacing_mut().interact_size.y = 18.0;
-        let unit = match kind {
-            Kind::Lambda => "nm",
-            Kind::Time => "s",
-            _ => "µm",
+        let unit = match (s.get().unit(), kind) {
+            ("", Kind::Time) => "frames",
+            ("", _) => "planes",
+            (u, _) => u,
         };
         let europium = self.settings.ions.contains(&2);
         for l in own {
@@ -333,8 +333,8 @@ impl App {
                     fact(ui, "R²", format!("{:.4}", g.r2));
                 }
                 Some(Fitted::Exp(e)) => {
-                    fact(ui, "Time constant", format!("{} s", fmt(e.tau)));
-                    fact(ui, "Half-time", format!("{} s", fmt(e.half_time())));
+                    fact(ui, "Time constant", format!("{} {unit}", fmt(e.tau)));
+                    fact(ui, "Half-time", format!("{} {unit}", fmt(e.half_time())));
                     fact(ui, "Final value", fmt(e.last));
                     fact(ui, "R²", format!("{:.4}", e.r2));
                 }

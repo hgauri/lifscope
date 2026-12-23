@@ -19,7 +19,7 @@ impl App {
     /// The curves by name with their main result. On more than the lines there are, the rest is named on hover.
     /// With a single line it is drawn only if every curve fits; the answer says whether it was.
     pub(super) fn legend(&self, ui: &mut Ui, s: &SeriesRef, lines: usize) -> bool {
-        let kind = s.get().kind();
+        let (kind, unit) = (s.get().kind(), s.get().unit());
         if kind == Kind::Image {
             return true;
         }
@@ -30,11 +30,11 @@ impl App {
             .map(|l| {
                 let mut t = l.label.clone();
                 match &l.fit {
-                    Some(profile::Fitted::Exp(e)) => t += &format!(", half-time {} s", fmt(e.half_time())),
+                    Some(profile::Fitted::Exp(e)) => t += &format!(", half-time {} {}", fmt(e.half_time()), if unit.is_empty() { "frames" } else { unit }),
                     Some(profile::Fitted::Gauss(g)) => {
                         let most = g.parts.iter().map(|q| q.area).fold(0.0, f64::max);
                         let at: Vec<String> = g.parts.iter().filter(|p| p.area > 0.01 * most).map(|p| fmt(p.centre)).collect();
-                        t += &format!(", fitted peak {} {}", at.join(" and "), if kind == Kind::Lambda { "nm" } else { "µm" });
+                        t += &format!(", fitted peak {} {unit}", at.join(" and "));
                     }
                     None if kind == Kind::Lambda && !l.derived => t += &format!(", peak {} nm", fmt(l.peak.pos)),
                     None => {}
