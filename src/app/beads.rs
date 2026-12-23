@@ -48,6 +48,13 @@ impl Default for BeadSettings {
     }
 }
 
+impl BeadSettings {
+    /// Smallest and largest diameter in pixels.
+    pub fn set_size(&mut self, from: f64, to: f64) {
+        (self.auto_size, self.size) = (false, (from, to));
+    }
+}
+
 /// The beads of one series and what was chosen for them.
 pub(super) struct Set {
     /// Tells apart what was measured before and after the beads changed.
@@ -129,6 +136,11 @@ pub(super) fn make(k: &Key) -> Value {
     }
 }
 
+/// How many have an edge around most of their circle.
+fn sure(v: &[beads::Circle]) -> usize {
+    v.iter().filter(|c| c.score >= 0.8).count()
+}
+
 const EMPTY: &str = "Find round beads, droplets or cells in the image shown, follow them through time and measure them.";
 
 impl App {
@@ -154,8 +166,7 @@ impl App {
                 .into_iter()
                 .map(|ch| {
                     let found = beads::detect(&beads::image(&s, ch, k, t), &how);
-                    let sure = |v: &[beads::Circle]| v.iter().filter(|c| c.score >= 0.8).count();
-                    let later: usize = judge.iter().map(|k| sure(&beads::detect(&beads::image(&s, ch, *k, t), &how))).sum();
+                                        let later: usize = judge.iter().map(|k| sure(&beads::detect(&beads::image(&s, ch, *k, t), &how))).sum();
                     let clear = found.iter().map(|c| c.score).sum::<f64>();
                     (if found.is_empty() { 0 } else { sure(&found) + later }, found.len(), clear, ch, found)
                 })
@@ -209,7 +220,9 @@ impl App {
             let whole = (0..n).filter(|i| b.followed(*i, 0..=s.get().planes() - 1) == Some(1.0)).count();
             self.say(format!("Followed {count}, {whole} of them through the whole series"), false);
         } else {
-            self.say(format!("Found {count} in {}", channel_name(s.get(), b.ch)), false);
+            let clear = sure(&b.found);
+            let doubt = if 2 * clear < n { format!(", but only {clear} with a clear outline") } else { String::new() };
+            self.say(format!("Found {count} in {}{doubt}", channel_name(s.get(), b.ch)), false);
         }
         let old = self.beads.remove(&s).filter(|_| b.tracks.is_some());
         let (range, last) = ((0, s.get().planes() - 1), s.get().channels.len() - 1);
@@ -264,20 +277,13 @@ impl App {
     }
 
     pub(super) fn bead_settings(&mut self, ui: &mut Ui, s: &SeriesRef) {
-        let px = s.get().pixel_um();
-        let (unit, per) = px.map_or((" px", 1.0), |p| (" µm", p));
-        let longest = s.get().size_px().0.max(s.get().size_px().1) as f64;
+        let (unit, per) = s.get().pixel_um().map_or((" px", 1.0), |p| (" µm", p));
         let o = &mut self.settings.beads;
         theme::row(ui, "Diameter", |ui| theme::pick(ui, "bead size", &mut o.auto_size, &[(true, "Find by itself"), (false, "Set a range")]));
         if !o.auto_size {
             theme::row(ui, "", |ui| {
                 let w = (ui.available_width() - 6.0) / 2.0;
-                for (v, name) in [(&mut o.size.0, "From  "), (&mut o.size.1, "To  ")] {
-                    let mut shown = *v * per;
-                    if theme::number(ui, w, DragValue::new(&mut shown).range(4.0 * per..=longest * per).speed(per * 0.5).max_decimals(1).prefix(name).suffix(unit)).changed() {
-                        *v = shown / per;
-                    }
-                }
+                bead_size(ui, s, o, w);
             });
         }
         theme::row(ui, "Edge needed", |ui| theme::number(ui, 80.0, DragValue::new(&mut o.edge).range(20.0..=90.0).speed(0.3).max_decimals(0).suffix(" %")))
@@ -356,18 +362,45 @@ impl App {
                     theme::gap(ui);
                     let (mut a, mut b) = (set.range.0 + 1, set.range.1 + 1);
                     let what = if time { "Frames " } else { "Planes " };
-                    theme::number(ui, 92.0, DragValue::new(&mut a).range(1..=b).speed(0.2).prefix(what)).on_hover_text("The first frame used. For diffusion this is time 0: the frame where the dye arrives.");
-                    theme::number(ui, 58.0, DragValue::new(&mut b).range(a..=n).speed(0.2).prefix("to "));
+                    // the two stay together when the row wraps
+                    ui.allocate_ui(vec2(156.0, theme::CONTROL), |ui| {
+                        ui.horizontal(|ui| {
+                            theme::number(ui, 92.0, DragValue::new(&mut a).range(1..=b).speed(0.2).prefix(what)).on_hover_text("The first frame used. For diffusion this is time 0: the frame where the dye arrives.");
+                            theme::number(ui, 58.0, DragValue::new(&mut b).range(a..=n).speed(0.2).prefix("to "));
+                        });
+                    });
                     set.range = (a - 1, b - 1);
                 }
             });
         });
+        self.doubt(ui, s);
         match self.settings.beads.part {
             Part::Table => self.bead_table(ui, s),
             Part::Intensity => self.bead_curves(ui, s),
             Part::Radial => self.bead_radial(ui, s),
             Part::Diffusion => self.bead_diffusion(ui, s),
         }
+    }
+
+    /// Circles found where nothing has a clear outline are guesses: say so for as long as they are there, with the way out.
+    fn doubt(&mut self, ui: &mut Ui, s: &SeriesRef) {
+        let found = &self.beads[s].beads.found;
+        let (clear, n) = (sure(found), found.len());
+        if 2 * clear >= n {
+            return;
+        }
+        egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 0, bottom: 4 }).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(egui::RichText::new(theme::Icon::TriangleAlert.glyph()).font(theme::icon_font(14.0)).color(theme::ERROR));
+                ui.label(format!("Only {clear} of {n} circles have a clear outline. Check them on the image, or set the diameter and find again."));
+                let o = &mut self.settings.beads;
+                if bead_size(ui, s, o, 104.0) {
+                    o.auto_size = false;
+                }
+                self.word(ui, Action::FindBeads);
+            });
+        });
     }
 
     fn bead_hit(&mut self, s: &SeriesRef, hit: Option<Hit>, rows: &[usize]) {
@@ -668,6 +701,21 @@ impl App {
             }
         });
     }
+}
+
+/// Smallest and largest diameter to look for; true when one was changed.
+fn bead_size(ui: &mut Ui, s: &SeriesRef, o: &mut BeadSettings, width: f32) -> bool {
+    let (unit, per) = s.get().pixel_um().map_or((" px", 1.0), |p| (" µm", p));
+    let (w, h) = s.get().size_px();
+    let mut changed = false;
+    for (v, name) in [(&mut o.size.0, "From  "), (&mut o.size.1, "To  ")] {
+        let mut shown = *v * per;
+        if theme::number(ui, width, DragValue::new(&mut shown).range(4.0 * per..=w.max(h) as f64 * per).speed(per * 0.5).max_decimals(1).prefix(name).suffix(unit)).changed() {
+            *v = shown / per;
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Mean and SD of curves on the same axis, leaving out gaps.

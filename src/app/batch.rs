@@ -218,7 +218,7 @@ impl Batch {
             let i = look.k.min(l.y.len() - 1);
             let text = |v: Option<&f64>| v.filter(|v| v.is_finite()).map_or(String::new(), |v| v.to_string());
             for row in profile::peak_table(std::slice::from_ref(l), ',').lines().skip(1) {
-                rows += &format!("{file},{},{},{},{},{row}\n", profile::quote(&series.path), profile::quote(&place), text(l.y.get(i)), text(l.sd.get(i)));
+                rows += &format!("{file},{},{},{},{},{},{row}\n", profile::quote(&series.path), profile::quote(&place), series.unit(), text(l.y.get(i)), text(l.sd.get(i)));
             }
         }
         Ok(rows)
@@ -240,7 +240,7 @@ impl Batch {
         }
         if self.settings.export.results && !table.is_empty() {
             let head = profile::peak_table(&[], ',');
-            std::fs::write(unused(folder, "results", "csv"), format!("\u{feff}File,Series,Image shown,Value there,SD of the pixels there,{head}{table}")).map_err(|e| e.to_string())?;
+            std::fs::write(unused(folder, "results", "csv"), format!("\u{feff}File,Series,Image shown,Unit of the axis,Value there,SD of the pixels there,{head}{table}")).map_err(|e| e.to_string())?;
         }
         let into = files::name_of(folder);
         match failed.len() {

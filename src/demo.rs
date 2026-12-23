@@ -1,5 +1,6 @@
 //! Drives the window through a list of steps and saves pictures of it, for checking the program:
 //! LIFSCOPE_DEMO="until open; series 0; view 1; shot a.png; quit"
+//! LIFSCOPE_SETTINGS names a file to use instead of the settings of this computer's user.
 //! `tour <folder>` shows every series of the opened files and saves its picture and curves there.
 use crate::app::App;
 use eframe::egui;

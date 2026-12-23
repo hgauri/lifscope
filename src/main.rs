@@ -3,7 +3,10 @@ use eframe::egui;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result {
-    keep_old_settings();
+    let settings = std::env::var_os("LIFSCOPE_SETTINGS").map(PathBuf::from);
+    if settings.is_none() {
+        keep_old_settings();
+    }
     let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -12,6 +15,8 @@ fn main() -> eframe::Result {
             .with_min_inner_size([820.0, 480.0])
             .with_icon(lifscope::icon())
             .with_drag_and_drop(true),
+        // for checks that must not touch the settings of whoever uses this computer
+        persistence_path: settings,
         ..Default::default()
     };
     let run = eframe::run_native("LifScope", options, Box::new(|cc| Ok(Box::new(lifscope::app::App::new(cc, paths)?))));

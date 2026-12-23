@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [0.62.0] - 2026-12-23
 ### Added
 - **Opens TIFF, TIFF stacks (also from ImageJ, and OME-TIFF), PNG and JPEG**, with the pixel size, spacing, times and channels the file states. Nothing is made up: without a pixel size there is no scale bar.
-- **Beads**: finds round beads, droplets or cells, follows them through time, and measures intensity, radial profiles and how fast dye diffuses in (three estimates, with R² and whether to rely on them).
+- **Beads**: finds round beads, droplets or cells, says when their outlines are unclear, follows them through time, and measures intensity, radial profiles and how fast dye diffuses in (three estimates, with R² and whether to rely on them).
 - **Unmixing** of lambda scans: references from regions, pixels, CSV files or other series, or found in the scan itself; maps of the amounts, residual, best match and the fit at a pixel; maps saved as a 32-bit TIFF.
 - **Compare**: series or regions as bars or points, replicates grouped with SD or SEM, placed by ionic radius or any other value, with a control drawn as a line.
 - **Export several series** at once: TIFF stacks, pictures, curves, graphs, movies and one results table. Files that exist are never replaced.

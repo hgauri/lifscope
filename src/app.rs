@@ -1140,6 +1140,7 @@ impl App {
                 self.after_select();
             }
             "export" => self.demo_export(rest, ctx),
+            "beadsize" => self.settings.beads.set_size(n[0] as f64, n[1] as f64),
             "pixel" => self.mixer.pixel = Some((n[0] as usize, n[1] as usize)),
             "spectra" => self.references_from_file(rest.as_ref()),
             "volume" => (self.settings.volume.mode, self.settings.volume.depth) = (n[0] as i32, n[1] > 0.0),
