@@ -32,6 +32,11 @@ impl App {
                 });
             }
             section(ui, "Regions", true, |ui| self.regions(ui, s));
+            let found = self.beads.get(s).map_or(String::new(), |b| format!("{} found", b.beads.found.len()));
+            theme::section_with(ui, "Beads", &found, false, |ui| {
+                gap(ui);
+                self.bead_settings(ui, s);
+            });
             section(ui, "Profile", true, |ui| {
                 gap(ui);
                 self.curve_settings(ui, s);
@@ -57,6 +62,9 @@ impl App {
         let band = self.view == View::Band;
         if band && self.looks[s].combine == Combine::Colour {
             return theme::hint(ui, "Every wavelength in its own colour, scaled to the brightest pixels.");
+        }
+        if self.view == View::Unmixed {
+            return theme::hint(ui, "Amounts of the references, each scaled to its own brightest pixels. Choose what is shown in the Unmixing tab.");
         }
         let series = s.get().clone();
         let xs = series.axis_values();
@@ -97,7 +105,7 @@ impl App {
                         return;
                     }
                 }
-                let names: Vec<(usize, &str)> = lut::NAMES.iter().copied().enumerate().filter(|(j, _)| wave || *j != lut::WAVELENGTH).collect();
+                let names: Vec<(usize, &str)> = lut::NAMES.iter().copied().enumerate().filter(|(j, _)| if *j == lut::WAVELENGTH { wave } else { *j < lut::PHOTO || c.lut >= lut::PHOTO }).collect();
                 if !band {
                     let full = series.full_scale(i) as f32;
                     let auto = ranges.get(i).copied().flatten();
@@ -131,7 +139,8 @@ impl App {
                         if h.saturated > 0.0 {
                             ui.horizontal(|ui| {
                                 ui.label(egui::RichText::new(Icon::TriangleAlert.glyph()).font(theme::icon_font(13.0)).color(theme::WARNING));
-                                ui.label(egui::RichText::new(format!("{} of pixels at detector maximum", share(h.saturated))).small().color(theme::WARNING)).on_hover_text("These pixels were brighter than the detector could count, so their values are too low.");
+                                let (what, why) = if s.file.picture { ("the highest value", "The file can hold no higher number, so these pixels may have been brighter.") } else { ("detector maximum", "These pixels were brighter than the detector could count, so their values are too low.") };
+                                ui.label(egui::RichText::new(format!("{} of pixels at {what}", share(h.saturated))).small().color(theme::WARNING)).on_hover_text(why);
                             });
                         }
                         if over > h.saturated {
@@ -312,10 +321,10 @@ impl App {
         };
         ui.spacing_mut().item_spacing.y = 1.0;
         ui.spacing_mut().interact_size.y = 18.0;
-        let unit = match kind {
-            Kind::Lambda => "nm",
-            Kind::Time => "s",
-            _ => "µm",
+        let unit = match (s.get().unit(), kind) {
+            ("", Kind::Time) => "frames",
+            ("", _) => "planes",
+            (u, _) => u,
         };
         let europium = self.settings.ions.contains(&2);
         for l in own {
@@ -333,8 +342,8 @@ impl App {
                     fact(ui, "R²", format!("{:.4}", g.r2));
                 }
                 Some(Fitted::Exp(e)) => {
-                    fact(ui, "Time constant", format!("{} s", fmt(e.tau)));
-                    fact(ui, "Half-time", format!("{} s", fmt(e.half_time())));
+                    fact(ui, "Time constant", format!("{} {unit}", fmt(e.tau)));
+                    fact(ui, "Half-time", format!("{} {unit}", fmt(e.half_time())));
                     fact(ui, "Final value", fmt(e.last));
                     fact(ui, "R²", format!("{:.4}", e.r2));
                 }

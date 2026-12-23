@@ -73,7 +73,7 @@ fn sample(name: &str) -> Arc<Lif> {
 fn reads_every_kind_of_series() {
     let f = sample("kinds");
     let kinds: Vec<Kind> = f.series.iter().map(|s| s.kind()).collect();
-    assert_eq!(kinds, [Kind::Lambda, Kind::Image, Kind::Stack, Kind::Time]);
+    assert_eq!(kinds, [Kind::Lambda, Kind::Image, Kind::Stack, Kind::Time, Kind::Time]);
     let s = &f.series[0];
     assert_eq!((s.planes(), s.size_px(), s.pixel(0)), (30, (256, 256), Pixel::U16));
     close(&[s.axis_values()[0], s.axis_values()[29], s.pixel_um().unwrap()], &[410.0, 700.0, 0.5], 1e-9);
@@ -131,7 +131,7 @@ fn damaged_files_give_a_message() {
     lifscope::sample::write(&p).unwrap();
     let bytes = std::fs::read(&p).unwrap();
     std::fs::write(&p, &bytes[..bytes.len() / 2]).unwrap();
-    assert!(Lif::open(&p).unwrap().series.len() < 4); // cut off: the complete series still open
+    assert!(Lif::open(&p).unwrap().series.len() < 5); // cut off: the complete series still open
     std::fs::write(&p, &bytes[..600]).unwrap();
     assert!(Lif::open(&p).is_err());
     std::fs::write(&p, b"not a lif file at all").unwrap();

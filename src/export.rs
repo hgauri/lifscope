@@ -17,6 +17,7 @@ fn esc(s: &str) -> String {
 }
 
 /// What the graph shows besides its curves.
+#[derive(Clone, Default)]
 pub struct Labels {
     pub x: String,
     pub y: String,
@@ -52,8 +53,9 @@ pub fn figure_svg(lines: &[Line], labels: &Labels, sd: bool, dark: bool, (w_mm, 
     let (ink, soft, paper) = if dark { ("#eeeeee", "#8a8a8a", "#161616") } else { ("#111111", "#777777", "#ffffff") };
     let shade = |c: [u8; 3]| if dark { c } else { c.map(|v| (v as f32 * 0.62) as u8) }; // screen colours are too light on paper
     let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
-    let (own, other): (Vec<&Line>, Vec<&Line>) = lines.iter().partition(|l| !l.derived);
-    let rows = lines.len().div_ceil(2);
+    let (own, other): (Vec<&Line>, Vec<&Line>) = lines.iter().partition(|l| !l.derived || labels.y2.is_empty()); // without a second axis a dashed curve is a model
+    let named: Vec<&Line> = lines.iter().filter(|l| !l.label.is_empty()).collect();
+    let rows = named.len().div_ceil(2);
     let (left, right) = (46.0, if other.is_empty() { 10.0 } else { 44.0 });
     let (top, bottom) = (8.0 + rows as f64 * 11.0 + if labels.marks.is_empty() { 0.0 } else { 11.0 }, h - 32.0);
     let (x0, x1) = lines.iter().flat_map(|l| &l.x).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
@@ -115,7 +117,7 @@ pub fn figure_svg(lines: &[Line], labels: &Labels, sd: bool, dark: bool, (w_mm, 
             last = x;
         }
     }
-    for (i, l) in lines.iter().enumerate() {
+    for (i, l) in named.iter().enumerate() {
         let (x, y) = (left + (i % 2) as f64 * (w - left - right) / 2.0, 11.0 + (i / 2) as f64 * 11.0);
         let _ = write!(s, r#"<path d="M{x:.2} {0:.2}h10" stroke="{1}" stroke-width="1.6"/><text x="{2:.2}" y="{y:.2}">{3}</text>"#, y - 2.7, hex(shade(l.color)), x + 14.0, esc(&l.label));
     }
@@ -149,6 +151,15 @@ fn save_png(map: &tiny_skia::Pixmap, path: &Path, dpi: Option<f64>) -> Result<()
 
 fn crc32(data: &[u8]) -> u32 {
     !data.iter().fold(!0u32, |c, b| (0..8).fold(c ^ *b as u32, |c, _| if c & 1 == 1 { c >> 1 ^ 0xEDB88320 } else { c >> 1 }))
+}
+
+/// The drawing as pixels (RGBA, premultiplied), `w` wide.
+pub fn raster(svg: &str, w: u32) -> Result<(usize, usize, Vec<u8>), String> {
+    let tree = tree(svg)?;
+    let k = w as f32 / tree.size().width();
+    let mut map = tiny_skia::Pixmap::new(w, (tree.size().height() * k).round() as u32).ok_or("Nothing to draw")?;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(k, k), &mut map.as_mut());
+    Ok((map.width() as usize, map.height() as usize, map.take()))
 }
 
 /// Writes the figure as .svg or .png, by the ending of the name.
@@ -200,26 +211,53 @@ pub fn um_text(um: f64) -> String {
 pub fn save_picture(rgba: Vec<u8>, w: usize, h: usize, pixel_um: Option<f64>, path: &Path) -> Result<(), String> {
     let size = tiny_skia::IntSize::from_wh(w as u32, h as u32).ok_or("The picture is empty")?;
     let mut map = tiny_skia::Pixmap::from_vec(rgba, size).ok_or("The picture is damaged")?;
-    if let Some(px) = pixel_um {
-        let um = bar_length(px * w as f64);
-        let (len, u) = (um / px, (w.min(h) as f64 / 100.0).max(1.0));
-        let svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect x="{0}" y="{1}" width="{len}" height="{2}" fill="#fff"/><text x="{3}" y="{4}" fill="#fff" font-family="IBM Plex Sans" font-weight="600" font-size="{5}" text-anchor="middle">{6}</text></svg>"##,
-            w as f64 - len - 3.0 * u,
-            h as f64 - 4.0 * u,
-            u,
-            w as f64 - 3.0 * u - len / 2.0,
-            h as f64 - 5.5 * u,
-            4.5 * u,
-            um_text(um)
-        );
-        resvg::render(&tree(&svg)?, tiny_skia::Transform::identity(), &mut map.as_mut());
+    if pixel_um.is_some() {
+        note(&mut map, &Notes { pixel_um, ..Default::default() })?;
     }
     save_png(&map, path, None)
 }
 
+/// What is written on a picture.
+#[derive(Clone, Default)]
+pub struct Notes {
+    /// For the scale bar.
+    pub pixel_um: Option<f64>,
+    /// Time, depth or wavelength, at the top left.
+    pub stamp: String,
+    /// Names in their colours, at the top right.
+    pub names: Vec<(String, [u8; 3])>,
+}
+
+fn note(map: &mut tiny_skia::Pixmap, n: &Notes) -> Result<(), String> {
+    let (w, h) = (map.width() as usize, map.height() as usize);
+    let u = (w.min(h) as f64 / 100.0).max(1.0);
+    let mut svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" fill="#fff" font-family="IBM Plex Sans" font-weight="600" font-size="{}">"##, 4.5 * u);
+    if let Some(px) = n.pixel_um {
+        let um = bar_length(px * w as f64);
+        let len = um / px;
+        let (right, low) = (w as f64 - 3.0 * u, h as f64 - 4.0 * u);
+        let _ = write!(svg, r#"<rect x="{0}" y="{low}" width="{len}" height="{u}"/><text x="{1}" y="{2}" text-anchor="middle">{3}</text>"#, right - len, right - len / 2.0, low - 1.5 * u, um_text(um));
+    }
+    if !n.stamp.is_empty() {
+        let _ = write!(svg, r#"<text x="{}" y="{}">{}</text>"#, 3.0 * u, 6.5 * u, esc(&n.stamp));
+    }
+    for (i, (name, c)) in n.names.iter().enumerate() {
+        let _ = write!(svg, r##"<text x="{}" y="{}" text-anchor="end" fill="#{:02x}{:02x}{:02x}">{}</text>"##, w as f64 - 3.0 * u, (6.5 + 5.5 * i as f64) * u, c[0], c[1], c[2], esc(name));
+    }
+    resvg::render(&tree(&(svg + "</svg>"))?, tiny_skia::Transform::identity(), &mut map.as_mut());
+    Ok(())
+}
+
+/// RGBA pixels with notes written on them.
+pub fn annotate(rgba: Vec<u8>, w: usize, h: usize, n: &Notes) -> Result<Vec<u8>, String> {
+    let size = tiny_skia::IntSize::from_wh(w as u32, h as u32).ok_or("The picture is empty")?;
+    let mut map = tiny_skia::Pixmap::from_vec(rgba, size).ok_or("The picture is damaged")?;
+    note(&mut map, n)?;
+    Ok(map.take())
+}
+
 /// The whole series as recorded, as a TIFF hyperstack that ImageJ / Fiji opens with its channels, planes, times and pixel size.
-pub fn save_tiff(file: &Lif, idx: usize, path: &Path, mut progress: impl FnMut(f32) -> bool) -> Result<(), String> {
+pub fn save_tiff(file: &Lif, idx: usize, path: &Path, progress: impl FnMut(f32) -> bool) -> Result<(), String> {
     let s = &file.series[idx];
     let kind = s.pixel(0);
     if (0..s.channels.len()).any(|c| s.pixel(c) != kind) {
@@ -245,6 +283,27 @@ pub fn save_tiff(file: &Lif, idx: usize, path: &Path, mut progress: impl FnMut(f
         let _ = writeln!(text, "finterval={:.6}", (t[t.len() - 1] - t[0]) / (t.len() - 1) as f64);
     }
     text += "loop=false\n\0";
+    // ImageJ's order: channel fastest, then slice, then frame
+    write_tiff(path, (w, h), kind, n, &text, um, |i| s.plane(&file.map, i % nc, i / nc % nk, i / nc / nk).to_vec(), progress)
+}
+
+/// Images of numbers under their names, as a stack of 32-bit floats.
+pub fn save_maps(path: &Path, (w, h): (usize, usize), maps: &[(String, Vec<f32>)], um: Option<f64>) -> Result<(), String> {
+    let n = maps.len();
+    if n as u64 * (w * h * 4 + 200) as u64 > u32::MAX as u64 {
+        return Err("The maps are larger than 4 GB, the limit of a TIFF file".into());
+    }
+    let mut text = format!("ImageJ=1.53t\nimages={n}\nslices={n}\n{}", if um.is_some() { "unit=micron\n" } else { "" });
+    for (i, m) in maps.iter().enumerate() {
+        let _ = writeln!(text, "map{}={}", i + 1, m.0.replace('\n', " "));
+    }
+    text += "loop=false\n\0";
+    write_tiff(path, (w, h), Pixel::F32, n, &text, um, |i| maps[i].1.iter().flat_map(|v| v.to_le_bytes()).collect(), |_| true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_tiff(path: &Path, (w, h): (usize, usize), kind: Pixel, n: usize, text: &str, um: Option<f64>, plane: impl Fn(usize) -> Vec<u8>, mut progress: impl FnMut(f32) -> bool) -> Result<(), String> {
+    let bytes = w * h * kind.bytes();
     let part = path.with_extension("part");
     let write = || -> Result<bool, std::io::Error> {
         let mut f = BufWriter::with_capacity(1 << 20, std::fs::File::create(&part)?);
@@ -285,8 +344,7 @@ pub fn save_tiff(file: &Lif, idx: usize, path: &Path, mut progress: impl FnMut(f
                 f.write_all(&value.to_le_bytes())?;
             }
             f.write_all(&(if i + 1 < n { (at + stride) as u32 } else { 0 }).to_le_bytes())?;
-            // ImageJ's order: channel fastest, then slice, then frame
-            f.write_all(&s.plane(&file.map, i % nc, i / nc % nk, i / nc / nk))?;
+            f.write_all(&plane(i))?;
             f.write_all(&vec![0; stride - ifd - bytes])?;
             if !progress((i + 1) as f32 / n as f32) {
                 return Ok(false);

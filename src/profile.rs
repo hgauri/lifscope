@@ -155,7 +155,7 @@ pub fn compare(a: &Line, b: &Line, how: Compare) -> Option<Line> {
     Some(Line { label: format!("{} {sign} {}", a.label, b.label), color: [235, 235, 235], x: a.x.clone(), y, sd: vec![], peak, fit: None, derived: true })
 }
 
-fn quote(s: &str) -> String {
+pub(crate) fn quote(s: &str) -> String {
     if s.contains([',', '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.into() }
 }
 
@@ -205,7 +205,9 @@ pub fn peak_table(lines: &[Line], sep: char) -> String {
     let n = |v: f64| if v.is_finite() { format!("{v:.6}") } else { String::new() };
     let mut out = ["Curve", "Peak at", "Height", "FWHM", "Centroid", "Fit", "Fit centre or time constant", "Fit FWHM or half-time", "Fit area or amplitude", "R²"].join(&s) + "\n";
     for l in lines {
-        let p = [q(&l.label), n(l.peak.pos), n(l.peak.height), n(l.peak.fwhm), n(l.peak.centroid)].join(&s);
+        // a single image has a value but no place on an axis
+        let at = |v: f64| if l.x.len() > 1 { n(v) } else { String::new() };
+        let p = [q(&l.label), at(l.peak.pos), n(l.peak.height), at(l.peak.fwhm), at(l.peak.centroid)].join(&s);
         match &l.fit {
             Some(Fitted::Gauss(g)) => {
                 for (i, c) in g.parts.iter().enumerate() {

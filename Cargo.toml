@@ -1,8 +1,8 @@
 [package]
 name = "lifscope"
-version = "0.61.0"
+version = "0.62.0"
 edition = "2024"
-description = "Fast viewer for Leica .lif lambda scans, z-stacks and time series"
+description = "Fast viewer and analysis for Leica .lif files and image stacks"
 license = "MIT"
 authors = ["Hashir Gauri"]
 repository = "https://github.com/hgauri/lifscope"
@@ -19,13 +19,14 @@ path = "src/main.rs"
 bytemuck = "1"
 eframe = { version = "0.33", default-features = false, features = ["glow", "persistence", "x11", "wayland"] }
 egui_extras = { version = "0.33", default-features = false }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 memmap2 = "0.9"
 rayon = "1"
 resvg = { version = "0.45", default-features = false, features = ["text"] }
 rfd = "0.18"
 roxmltree = "0.20"
 serde = { version = "1", features = ["derive"] }
+tiff = "0.11"
 
 [dev-dependencies]
 serde_json = "1"

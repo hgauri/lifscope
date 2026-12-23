@@ -168,8 +168,49 @@ fn entries() -> Vec<Entry> {
         dims: xy(n, 1) + &dim(4, nt, 0.0, (nt - 1) as f64 * 2.0, "s", n * n),
         extra: hardware(&[("HyD S 2", 540.0, 620.0)], 514) + &format!("<TimeStampList NumberOfTimeStamps=\"{nt}\">{}</TimeStampList>", stamps.trim()),
     });
+    // packed beads filling with a dye of known diffusion coefficient, drifting a little; the last one is swept away
+    let (w, h, nt) = (240usize, 200usize, 60usize);
+    let rows = [(37.0, 38.0), (82.0, 40.0), (128.0, 36.0), (176.0, 41.0), (44.0, 84.0), (92.0, 87.0), (139.0, 84.0), (186.0, 90.0), (38.0, 132.0), (88.0, 135.0), (136.0, 131.0), (190.0, 146.0)];
+    let radii = [21.0, 22.0, 20.0, 23.0, 21.0, 22.5, 22.0, 21.0, 20.5, 22.0, 21.5, 20.0];
+    let x: Vec<f64> = (0..=50).map(|i| i as f64 / 50.0).collect();
+    let fills: Vec<Vec<Vec<f64>>> = radii.iter().map(|r| crate::diffusion::simulate(SAMPLE_D / (r * SAMPLE_PX).powi(2), &[0.0; 51], &vec![1.0; nt], 2.0, &x, 8)).collect();
+    let mut data = vec![0u8; w * h * nt * 2];
+    for t in 0..nt {
+        let mut dye = vec![22.0f64; w * h];
+        let mut light = vec![165.0f64; w * h];
+        for (i, ((cx, cy), r)) in rows.iter().zip(radii).enumerate() {
+            let (turn, far) = (i as f64 * 1.7, t as f64 * 0.05);
+            let cx = cx + far * turn.cos() + if i == 11 { t.saturating_sub(44) as f64 * 7.0 } else { 0.0 };
+            let cy = cy + far * turn.sin();
+            for p in 0..w * h {
+                let d = ((p % w) as f64 + 0.5 - cx).hypot((p / w) as f64 + 0.5 - cy);
+                if d < r + 6.0 {
+                    let inside = ((r - d) / 1.2 + 0.5).clamp(0.0, 1.0);
+                    let c = crate::math::interp((d / r).min(1.0), &x, &fills[i][t]).unwrap_or(0.0);
+                    dye[p] = dye[p] * (1.0 - inside) + inside * (8.0 + 160.0 * c);
+                    light[p] -= 85.0 * (-0.5 * ((d - r) / 1.4).powi(2)).exp();
+                }
+            }
+        }
+        for p in 0..w * h {
+            data[2 * t * w * h + p] = (dye[p] + rng.noise(3.0)).clamp(0.0, 255.0) as u8;
+            data[(2 * t + 1) * w * h + p] = (light[p] + rng.noise(3.0)).clamp(0.0, 255.0) as u8;
+        }
+    }
+    let um = SAMPLE_PX * 1e-6;
+    out.push(Entry {
+        name: "Dye diffusing into beads",
+        data,
+        channels: channel(8, 0, "Green") + &channel(8, w * h, "Gray"),
+        dims: dim(1, w, 0.0, (w - 1) as f64 * um, "m", 1) + &dim(2, h, 0.0, (h - 1) as f64 * um, "m", w) + &dim(4, nt, 0.0, (nt - 1) as f64 * 2.0, "s", 2 * w * h),
+        extra: hardware(&[("HyD S 1", 500.0, 560.0), ("Trans PMT", 0.0, 0.0)], 488),
+    });
     out
 }
+
+/// The diffusion coefficient in the last series, in µm²/s, and the size of its pixels in µm.
+pub const SAMPLE_D: f64 = 4.0;
+const SAMPLE_PX: f64 = 2.0;
 
 pub fn write(path: &Path) -> std::io::Result<()> {
     let entries = entries();

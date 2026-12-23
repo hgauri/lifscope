@@ -9,15 +9,30 @@ pub(super) struct Snapshot {
     path: Option<PathBuf>,
 }
 
+/// File and series as a name that every system allows.
+pub(super) fn safe_name(s: &SeriesRef) -> String {
+    let stem = s.file.path.file_stem().unwrap_or_default().to_string_lossy();
+    // an image is a file and its only series at once
+    let name = if s.file.picture && s.file.series.len() == 1 { s.get().path.clone() } else { format!("{stem}_{}", s.get().path) };
+    name.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect()
+}
+
+/// The graph of the profile, for a page.
+pub(super) fn profile_figure(s: &SeriesRef, lines: &[Line], set: &Settings) -> String {
+    let ions = if s.get().kind() == Kind::Lambda { &set.ions } else { &BTreeSet::new() };
+    let marks = ions.iter().filter_map(|i| crate::math::IONS.get(*i)).flat_map(|(ion, c, l)| l.iter().map(move |(nm, level)| (*nm, format!("{ion} {level}"), *c))).collect();
+    let o = &set.options;
+    let labels = Labels { x: App::axis_label(s.get()).into(), y: App::value_label(o).into(), y2: if o.compare == Compare::Ratio { "Ratio" } else { "Difference" }.into(), marks };
+    export::figure_svg(lines, &labels, o.sd, set.dark_figure, (120.0, 80.0))
+}
+
 impl App {
     /// Suggested name: file, series and what it shows, safe for every system.
     fn suggest(&self, s: &SeriesRef, what: &str, ext: &str) -> String {
-        let stem = s.file.path.file_stem().unwrap_or_default().to_string_lossy();
-        let name: String = format!("{stem}_{}{what}", s.get().path).chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
-        format!("{name}.{ext}")
+        format!("{}{what}.{ext}", safe_name(s))
     }
 
-    fn ask(&self, s: &SeriesRef, what: &str, kind: &str, ext: &str) -> Option<PathBuf> {
+    pub(super) fn ask(&self, s: &SeriesRef, what: &str, kind: &str, ext: &str) -> Option<PathBuf> {
         let mut d = rfd::FileDialog::new().add_filter(kind, &[ext]).set_file_name(self.suggest(s, what, ext));
         if let Some(dir) = s.file.path.parent() {
             d = d.set_directory(dir);
@@ -34,17 +49,25 @@ impl App {
     /// The curves or the results as a table, to a file or for pasting into Excel or Origin.
     pub(super) fn save_numbers(&mut self, ctx: &egui::Context, curves: bool, copy: bool) {
         let Some(s) = self.current() else { return };
+        if !copy && self.comparing() {
+            return self.save_comparison();
+        }
         let sep = if copy { '\t' } else { ',' };
-        let text = if curves { profile::table(&self.lines, Self::axis_label(s.get()), sep) } else { profile::peak_table(&self.lines, sep) };
+        let text = match (self.analysis(), curves) {
+            (true, true) => profile::table(&self.shown.lines, &self.shown.labels.x, sep),
+            (true, false) => self.shown.sheet.text(sep),
+            (false, true) => profile::table(&self.lines, Self::axis_label(s.get()), sep),
+            (false, false) => profile::peak_table(&self.lines, sep),
+        };
         if copy {
             ctx.copy_text(text);
             self.say(if curves { "Curves copied" } else { "Results copied" }, false);
         } else {
-            self.save_text(&s, if curves { "_curves" } else { "_results" }, text);
+            self.save_text(&s, &format!("{}{}", self.topic(), if curves { "_curves" } else { "_results" }), text);
         }
     }
 
-    fn done(&mut self, path: &std::path::Path, r: Result<(), String>) {
+    pub(super) fn done(&mut self, path: &std::path::Path, r: Result<(), String>) {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         match r {
             Ok(()) => self.say(format!("Saved {name}"), false),
@@ -60,17 +83,37 @@ impl App {
         }
     }
 
+    /// Whether one of the analyses is open rather than the profile, so that its own numbers are saved.
+    pub(super) fn analysis(&self) -> bool {
+        self.settings.layout.bottom && matches!(self.settings.layout.tab, Tab::Compare | Tab::Beads | Tab::Unmixing)
+    }
+
+    pub(super) fn comparing(&self) -> bool {
+        self.analysis() && self.settings.layout.tab == Tab::Compare
+    }
+
+    fn topic(&self) -> &'static str {
+        match self.settings.layout.tab {
+            Tab::Compare if self.analysis() => "_comparison",
+            Tab::Beads if self.analysis() => "_beads",
+            Tab::Unmixing if self.analysis() => "_unmixing",
+            _ => "",
+        }
+    }
+
     pub(super) fn figure(&self, s: &SeriesRef) -> String {
-        let ions = if s.get().kind() == Kind::Lambda { &self.settings.ions } else { &BTreeSet::new() };
-        let marks = ions.iter().filter_map(|i| crate::math::IONS.get(*i)).flat_map(|(ion, c, l)| l.iter().map(move |(nm, level)| (*nm, format!("{ion} {level}"), *c))).collect();
-        let o = &self.settings.options;
-        let labels = Labels { x: Self::axis_label(s.get()).into(), y: Self::value_label(o).into(), y2: if o.compare == Compare::Ratio { "Ratio" } else { "Difference" }.into(), marks };
-        export::figure_svg(&self.lines, &labels, o.sd, self.settings.dark_figure, (120.0, 80.0))
+        if self.comparing() {
+            return self.comparison_figure();
+        }
+        if self.analysis() {
+            return export::figure_svg(&self.shown.lines, &self.shown.labels, self.shown.sd, self.settings.dark_figure, (120.0, 80.0));
+        }
+        profile_figure(s, &self.lines, &self.settings)
     }
 
     pub(super) fn save_graph(&mut self, ext: &str) {
-        let Some(s) = self.current().filter(|_| !self.lines.is_empty() && self.view != View::Volume) else { return };
-        if let Some(p) = self.ask(&s, "_graph", "Figure", ext) {
+        let Some(s) = self.current() else { return };
+        if let Some(p) = self.ask(&s, &format!("{}_graph", self.topic()), "Figure", ext) {
             let r = export::save_figure(&self.figure(&s), &p, 300.0);
             self.done(&p, r);
         }
@@ -86,6 +129,7 @@ impl App {
             View::All => "_all".into(),
             View::Band => "_combined".into(),
             View::Plane if series.planes() > 1 => format!("_{}", Self::plane_name(&series, &xs, look.k)),
+            View::Unmixed => "_unmixed".into(),
             View::Plane => String::new(),
         };
         let Some(path) = self.ask(&s, &what, "Picture", "png") else { return };
@@ -102,6 +146,10 @@ impl App {
     pub(super) fn render(&self, s: &SeriesRef, look: &Look) -> Result<(Vec<u8>, usize, usize), String> {
         let series = s.get();
         let xs = series.axis_values();
+        if self.view == View::Unmixed {
+            let (rgb, w, h) = self.mixer.picture().ok_or("Nothing was unmixed yet")?;
+            return Ok((rgb.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(), w, h));
+        }
         if self.view == View::Band {
             let ch = look.channels.iter().position(|c| c.on).unwrap_or(0);
             let key = BandKey { series: s.clone(), ch, t: look.t, from: look.band.0, to: look.band.1, how: look.combine };
@@ -113,19 +161,15 @@ impl App {
                 }
             });
         }
-        let on: Vec<(usize, &Channel)> = look.channels.iter().enumerate().filter(|c| c.1.on).collect();
-        let planes: Vec<Plane> = on.iter().map(|(ch, _)| data::plane(&PlaneKey { series: s.clone(), ch: *ch, k: look.k, t: look.t, reduce: 1 })).collect();
-        let layers: Vec<_> = planes.iter().zip(&on).map(|(p, (_, c))| (p, lut::table(c.lut, xs[look.k]), (c.lo, c.hi))).collect();
-        let first = planes.first().ok_or("No channel is switched on")?;
-        Ok((export::colourise(&layers), first.w, first.h))
+        merged(s, look, look.k, look.t, 1)
     }
 
     pub(super) fn save_stack(&mut self, ctx: &egui::Context) {
         let Some(s) = &self.current() else { return };
         let Some(path) = self.ask(s, "", "TIFF stack", "tif") else { return };
-        self.cancel.store(false, Ordering::Relaxed);
-        self.saving = Some(0.0);
-        let (tx, cancel, ctx, s) = (self.news.0.clone(), self.cancel.clone(), ctx.clone(), s.clone());
+        let s = s.clone();
+        self.begin("Exporting");
+        let (tx, cancel, ctx) = (self.news.0.clone(), self.cancel.clone(), ctx.clone());
         std::thread::spawn(move || {
             let mut last = Instant::now();
             let r = export::save_tiff(&s.file, s.idx, &path, |p| {

@@ -31,14 +31,14 @@ impl Hash for SeriesRef {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Shape {
     Rect,
     Ellipse,
 }
 
 /// A region in image pixels: x0, y0 inclusive, x1, y1 exclusive.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Roi {
     pub shape: Shape,
     pub x0: i32,

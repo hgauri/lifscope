@@ -24,7 +24,7 @@ impl App {
                 ui.menu_button("File", |ui| {
                     items(self, ui, &[&[OpenFiles, OpenFolder]]);
                     self.recent_menu(ui);
-                    items(self, ui, &[&[Sample, CloseAll], &[SaveView, SaveStack], &[SaveGraph, SaveGraphSvg, SaveCurves, SaveResults]]);
+                    items(self, ui, &[&[Sample, CloseAll], &[SaveView, SaveStack, ExportMovie, ExportMany], &[SaveGraph, SaveGraphSvg, SaveCurves, SaveResults]]);
                     theme::menu_switch(ui, &mut self.settings.dark_figure, "Dark background in saved graphs");
                     items(self, ui, &[&[], &[Quit]]);
                 });
@@ -34,7 +34,7 @@ impl App {
                     items(self, ui, &[&[AutoRange, FullRange]]);
                     self.channel_menu(ui);
                 });
-                ui.menu_button("Analyze", |ui| items(self, ui, &[&[Use(Tool::Rect), Use(Tool::Ellipse), Use(Tool::Hand)], &[ShowTab(Tab::Profile), ShowTab(Tab::Results)], &[ClearRegions]]));
+                ui.menu_button("Analyze", |ui| items(self, ui, &[&[Use(Tool::Rect), Use(Tool::Ellipse), Use(Tool::Hand)], &[ShowTab(Tab::Profile), ShowTab(Tab::Results), ShowTab(Tab::Compare), ShowTab(Tab::Beads)], &[FindBeads, FollowBeads, ClearBeads], &[ShowTab(Tab::Unmixing), Unmix], &[ClearRegions]]));
                 let volume = self.can(Show(View::Volume));
                 ui.add_enabled_ui(volume, |ui| ui.menu_button("3D", |ui| self.volume_menu(ui)));
                 ui.menu_button("Window", |ui| items(self, ui, &[&[Left, Right, Bottom], &[ShowTab(Tab::Messages)], &[FullScreen, ResetLayout]]));
@@ -83,7 +83,7 @@ impl App {
         egui::TopBottomPanel::top("tools").exact_height(32.0).frame(theme::bar(theme::BAR)).show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                for (i, group) in [&[OpenFiles, OpenFolder][..], &[SaveView, CopyView, SaveGraph], &[Undo, Redo], &[Use(Tool::Hand), Use(Tool::Rect), Use(Tool::Ellipse), RemoveRegion], &[ZoomOut, ZoomIn, Fit, ActualSize], &[AutoRange]].iter().enumerate() {
+                for (i, group) in [&[OpenFiles, OpenFolder][..], &[SaveView, CopyView, SaveGraph, ExportMovie], &[Undo, Redo], &[Use(Tool::Hand), Use(Tool::Rect), Use(Tool::Ellipse), RemoveRegion], &[ZoomOut, ZoomIn, Fit, ActualSize], &[AutoRange]].iter().enumerate() {
                     if i > 0 {
                         theme::gap(ui);
                     }
@@ -126,7 +126,7 @@ impl App {
                         let c = &series.channels[0];
                         let mut facts = vec![self.percent(ui.ctx())];
                         if let Some(px) = series.pixel_um() {
-                            let z = series.dim(crate::lif::Z).filter(|d| d.n > 1).map(|d| d.values()).map(|v| (v[1] - v[0]).abs());
+                            let z = series.dim(crate::lif::Z).and_then(|d| d.step_um());
                             facts.push(z.map_or(format!("{px:.3} µm/px"), |z| format!("{px:.3} × {px:.3} × {z:.3} µm/voxel")));
                         } else {
                             facts.push("no pixel size in the file".into());
@@ -143,7 +143,7 @@ impl App {
                     ui.with_layout(Flow::left_to_right(Align::Center), |ui| {
                         if let Some(p) = self.saving {
                             ui.add(egui::ProgressBar::new(p).desired_width(140.0).desired_height(12.0).fill(theme::ACCENT));
-                            ui.label(small(format!("Exporting {:.0} %", p * 100.0)));
+                            ui.label(small(format!("{} {:.0} %", self.job, p * 100.0)));
                             if ui.small_button("Cancel").clicked() {
                                 self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                             }
@@ -160,7 +160,7 @@ impl App {
                             ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
                         } else {
                             let tip = match (self.current().is_some(), self.view, self.settings.tool) {
-                                (false, ..) => "Open a .lif file to begin",
+                                (false, ..) => "Open a .lif file or an image to begin",
                                 (_, View::Volume, _) => "Drag to turn, Shift and drag to move, scroll to zoom",
                                 (_, _, Tool::Hand) => "Drag to move the image, scroll to zoom",
                                 _ => "Drag on the image to measure a region, Shift and drag to mark the background",
@@ -198,10 +198,11 @@ impl App {
                 ui.add_space(8.0);
             };
             match d {
+                Dialog::Export => return self.export_dialog(ui),
                 Dialog::About => {
                     ui.set_width(380.0);
                     title(ui, concat!("LifScope ", env!("CARGO_PKG_VERSION")));
-                    ui.label("Viewer for Leica .lif lambda scans, z-stacks and time series.");
+                    ui.label("Viewer for Leica .lif files and image stacks: lambda scans, channels, z-stacks and time series.");
                     ui.add_space(4.0);
                     theme::hint(ui, "Files are only read. Contrast, colours and zoom change the display, never the recorded counts: curves, tables and TIFF exports use the counts as recorded.");
                     ui.add_space(4.0);
@@ -244,6 +245,7 @@ impl App {
                                 ("Click the graph", "Go to that point"),
                                 ("Shift+drag graph", "Combine a range"),
                                 ("Ctrl+click a series", "Compare it"),
+                                ("Shift+click a series", "Compare all up to it"),
                                 ("Drag in 3D", "Turn"),
                                 ("Shift+drag in 3D", "Move"),
                             ] {

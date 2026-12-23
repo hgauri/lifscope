@@ -1,5 +1,9 @@
 //! The window: files on the left, the image with its profile below in the middle, settings on the right.
 mod action;
+mod batch;
+mod beads;
+mod chart;
+mod comparing;
 mod dock;
 mod files;
 mod graph;
@@ -8,6 +12,7 @@ mod save;
 mod shell;
 mod side;
 mod stage;
+mod unmixing;
 
 use crate::data::{self, BandImage, BandKey, Combine, Curve, CurveKey, Hist, Plane, PlaneKey, Roi, SeriesRef, Shape, Volume, VolumeKey, Worker};
 use crate::gpu::{Camera, Gpu, Tex, VolumeTex, unit};
@@ -31,6 +36,8 @@ pub enum View {
     All,
     Band,
     Volume,
+    /// The amounts of the references after unmixing.
+    Unmixed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -45,6 +52,9 @@ pub enum Tool {
 pub enum Tab {
     Profile,
     Results,
+    Compare,
+    Beads,
+    Unmixing,
     Messages,
 }
 
@@ -52,6 +62,8 @@ pub enum Tab {
 enum Dialog {
     Shortcuts,
     About,
+    /// Many series, or a movie of one.
+    Export,
 }
 
 /// Which docks are open; their sizes are kept by egui.
@@ -108,6 +120,38 @@ struct Region {
     on: bool,
 }
 
+/// What was set by hand in a series, for the next time its file is opened.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Kept {
+    file: PathBuf,
+    series: String,
+    size: (usize, usize),
+    regions: Vec<(usize, Roi)>,
+    backdrop: Option<Roi>,
+    /// Range of every channel that does not follow the data.
+    ranges: Vec<Option<(f32, f32)>>,
+}
+
+impl Kept {
+    fn of(s: &SeriesRef, l: &Look) -> Kept {
+        let regions = l.regions.iter().map(|r| (r.id, r.roi)).collect();
+        // photographs always have their full range
+        let ranges = l.channels.iter().map(|c| (!c.auto && c.lut < lut::PHOTO).then_some((c.lo, c.hi))).collect();
+        Kept { file: s.file.path.clone(), series: s.get().path.clone(), size: s.get().size_px(), regions, backdrop: l.backdrop, ranges }
+    }
+
+    fn is(&self, s: &SeriesRef) -> bool {
+        self.file == s.file.path && self.series == s.get().path && self.size == s.get().size_px()
+    }
+
+    fn worth(&self) -> bool {
+        !self.regions.is_empty() || self.backdrop.is_some() || self.ranges.iter().any(|r| r.is_some())
+    }
+}
+
+/// How many series are remembered.
+const KEPT: usize = 500;
+
 /// How a series was left, so that coming back to it changes nothing.
 #[derive(Clone)]
 struct Look {
@@ -138,7 +182,8 @@ impl Look {
             on[0] = true;
         }
         let channels = (0..s.channels.len())
-            .map(|c| Channel { on: on[c], lut: lut(c), lo: 0.0, hi: s.full_scale(c) as f32, auto: true })
+            // a photograph is shown as it is
+            .map(|c| Channel { on: on[c], lut: lut(c), lo: 0.0, hi: s.full_scale(c) as f32, auto: lut(c) < lut::PHOTO })
             .collect();
         Look { k: 0, t: 0, chosen: false, channels, regions: vec![], picked: None, backdrop: None, band: (n / 4, (n / 2).max(n / 4)), combine: Combine::Mean, solo: None }
     }
@@ -167,7 +212,7 @@ impl Thumbs {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Settings {
     recent: Vec<PathBuf>,
@@ -179,6 +224,10 @@ struct Settings {
     fps: f32,
     repeat: bool,
     volume: VolumeSettings,
+    beads: beads::BeadSettings,
+    mix: unmixing::MixSettings,
+    compare: comparing::CompareSettings,
+    export: batch::ExportSettings,
     layout: Layout,
 }
 
@@ -213,6 +262,10 @@ impl Default for Settings {
             fps: 10.0,
             repeat: true,
             volume: VolumeSettings::default(),
+            beads: Default::default(),
+            mix: Default::default(),
+            compare: Default::default(),
+            export: Default::default(),
             layout: Layout::default(),
         }
     }
@@ -220,9 +273,12 @@ impl Default for Settings {
 
 enum News {
     Opened(PathBuf, Result<Lif, String>),
-    Folder(PathBuf, Vec<PathBuf>),
+    /// What a folder holds: the files to open, and how many images were left out next to them.
+    Folder(PathBuf, Vec<PathBuf>, usize),
     Saved(Result<String, String>),
     Progress(f32),
+    Beads(SeriesRef, Result<crate::beads::Beads, String>),
+    Mixed((SeriesRef, usize, usize, Arc<crate::unmix::Scan>), Result<unmixing::Mixed, String>),
 }
 
 enum Drag {
@@ -271,14 +327,29 @@ pub struct App {
     volume: Option<(VolumeKey, VolumeTex)>,
     volume_worker: Worker<VolumeKey, Volume>,
     camera: Camera,
+    beads: HashMap<SeriesRef, beads::Set>,
+    bead_values: HashMap<beads::Key, Arc<beads::Value>>,
+    bead_worker: Worker<beads::Key, beads::Value>,
+    bead_wanted: Vec<beads::Key>,
+    bead_sort: Option<(usize, bool)>,
+    mixer: unmixing::Mixer,
+    mix_sort: Option<(usize, bool)>,
+    fit_sort: Option<(usize, bool)>,
+    /// What the open analysis shows.
+    shown: chart::Shown,
     clip: (f32, f32),
     spin: bool,
     moved: Option<Instant>,
     lines: Vec<Line>,
+    /// Where the numbers of each line come from.
+    sources: Vec<CurveKey>,
+    compared: comparing::Compared,
     lines_made_from: u64,
     arrivals: u64,
     news: (Sender<News>, Receiver<News>),
+    /// The long job under way: how far it is, and what it is called.
     saving: Option<f32>,
+    job: &'static str,
     cancel: Arc<std::sync::atomic::AtomicBool>,
     /// Everything said so far, and the error to be read now.
     log: Vec<Message>,
@@ -286,7 +357,10 @@ pub struct App {
     /// What lies under the pointer, for the status bar.
     probe: Option<String>,
     history: HashMap<SeriesRef, History>,
+    /// From earlier, the latest last.
+    kept: Vec<Kept>,
     dialog: Option<Dialog>,
+    asked: batch::Asked,
     full: bool,
     /// Column and direction the results are sorted by.
     sort: Option<(usize, bool)>,
@@ -336,22 +410,36 @@ impl App {
             band: None,
             band_worker: Worker::new(1, wake.clone(), data::band),
             volume: None,
-            volume_worker: Worker::new(1, wake, data::volume),
+            volume_worker: Worker::new(1, wake.clone(), data::volume),
             camera: Camera::default(),
             clip: (0.0, 1.0),
             spin: false,
             moved: None,
             lines: vec![],
+            sources: vec![],
+            compared: Default::default(),
             lines_made_from: 0,
             arrivals: 0,
             news: channel(),
             saving: None,
+            job: "",
+            beads: HashMap::new(),
+            bead_values: HashMap::new(),
+            bead_worker: Worker::new(1, wake.clone(), beads::make),
+            bead_wanted: vec![],
+            bead_sort: None,
+            mixer: Default::default(),
+            mix_sort: None,
+            fit_sort: None,
+            shown: Default::default(),
             cancel: Default::default(),
             log: vec![],
             alert: None,
             probe: None,
             history: HashMap::new(),
+            kept: cc.storage.and_then(|s| eframe::get_value(s, "kept")).unwrap_or_default(),
             dialog: None,
+            asked: Default::default(),
             full: false,
             sort: None,
             stage: egui::Rect::NOTHING,
@@ -367,7 +455,45 @@ impl App {
     }
 
     fn look(&mut self, s: &SeriesRef) -> &mut Look {
-        self.looks.entry(s.clone()).or_insert_with(|| Look::new(s.get()))
+        if !self.looks.contains_key(s) {
+            let l = self.begin_look(s);
+            self.looks.insert(s.clone(), l);
+        }
+        self.looks.get_mut(s).unwrap()
+    }
+
+    /// How a series is first shown: with the regions and ranges it had the last time.
+    fn begin_look(&self, s: &SeriesRef) -> Look {
+        let mut l = Look::new(s.get());
+        if let Some(k) = self.kept.iter().rev().find(|k| k.is(s)) {
+            l.regions = k.regions.iter().map(|(id, roi)| Region { id: *id, roi: *roi, on: true }).collect();
+            l.backdrop = k.backdrop;
+            for (c, r) in l.channels.iter_mut().zip(&k.ranges) {
+                if let Some(r) = r {
+                    (c.auto, c.lo, c.hi) = (false, r.0, r.1);
+                }
+            }
+        }
+        l
+    }
+
+    /// Writes down what was set by hand so far.
+    fn keep(&mut self) {
+        for (s, l) in &self.looks {
+            self.kept.retain(|k| !k.is(s));
+            let k = Kept::of(s, l);
+            if k.worth() {
+                self.kept.push(k);
+            }
+        }
+        let extra = self.kept.len().saturating_sub(KEPT);
+        self.kept.drain(..extra);
+    }
+
+    /// Announces a long job; its progress and a way to stop it show in the status bar.
+    fn begin(&mut self, name: &'static str) {
+        self.cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+        (self.saving, self.job) = (Some(0.0), name);
     }
 
     fn say(&mut self, text: impl Into<String>, error: bool) {
@@ -388,7 +514,8 @@ impl App {
         }
         let l = &self.looks[s];
         let now = Marks { regions: l.regions.clone(), backdrop: l.backdrop };
-        let h = self.history.entry(s.clone()).or_default();
+        // regions from the last time are where undoing ends
+        let h = self.history.entry(s.clone()).or_insert_with(|| History { now: now.clone(), ..Default::default() });
         if !h.now.same(&now) {
             h.undo.push(std::mem::replace(&mut h.now, now));
             h.redo.clear();
@@ -456,14 +583,18 @@ impl App {
                     self.opening -= 1;
                     self.say(format!("{}: {e}", path.file_name().unwrap_or_default().to_string_lossy()), true);
                 }
-                News::Folder(path, found) => {
+                News::Folder(path, found, left) => {
                     self.opening -= 1;
                     if found.is_empty() {
-                        self.say(format!("No .lif files in {}", path.display()), true);
+                        self.say(format!("No .lif files or images in {}", path.display()), true);
+                    } else if left > 0 {
+                        self.say(format!("Opened the .lif files in {}. The folder also has {left} image files; drop them on the window to open them.", files::name_of(&path)), false);
                     }
-                    self.load(found);
+                    self.load(crate::pictures::groups(found));
                 }
-                News::Progress(p) => self.saving = Some(p),
+                News::Progress(p) => self.saving = self.saving.and(Some(p)),
+                News::Beads(s, r) => self.beads_arrived(s, r),
+                News::Mixed(l, r) => self.mixed_arrived(l, r),
                 News::Saved(r) => {
                     self.saving = None;
                     match r {
@@ -473,6 +604,8 @@ impl App {
                 }
             }
         }
+        self.exchange_beads();
+        self.exchange_unmixed();
         for (k, v) in self.curve_worker.take() {
             self.curves.insert(k, Arc::new(v));
             self.arrivals += 1;
@@ -509,11 +642,8 @@ impl App {
             if let Some(old) = self.thumbs.take() {
                 old.tex.iter().for_each(|t| self.gpu.free(t.id));
             }
-            let every = nk.div_ceil(1024);
-            let layers = nk.div_ceil(every);
-            let (w, h) = series.size_px();
-            let bytes: usize = (0..nc).map(|c| w * h * layers * series.pixel(c).bytes()).sum();
-            let reduce = (1..).find(|f| bytes / (f * f) <= THUMB_BUDGET && w.max(h) / f <= 1024).unwrap();
+            let (every, reduce) = thumb_scale(&series);
+            let (layers, (w, h)) = (nk.div_ceil(every), series.size_px());
             let tex = (0..nc).map(|c| self.gpu.array((w / reduce).max(1), (h / reduce).max(1), layers, series.pixel(c))).collect();
             self.thumbs = Some(Thumbs { series: s.clone(), t, every, reduce, tex, loaded: vec![false; layers * nc], ever: vec![false; layers * nc], range: vec![None; nc] });
         }
@@ -562,7 +692,7 @@ impl App {
             let key = CurveKey { series: s.clone(), ch: look.channels.iter().position(|c| c.on).unwrap_or(0), t, roi: None };
             if let Some(c) = self.curves.get(&key) {
                 look.chosen = true;
-                look.k = if series.kind() == Kind::Time { 0 } else { (0..nk).max_by(|a, b| c.mean[*a].total_cmp(&c.mean[*b])).unwrap_or(0) };
+                look.k = first_plane(&series, &c.mean);
             }
         }
     }
@@ -621,64 +751,17 @@ impl App {
         self.band_worker.want(if self.view == View::Band && !have { vec![key] } else { vec![] });
     }
 
-    /// Which curves the graph shows: label, colour and where its numbers come from.
-    fn wanted_curves(&self, s: &SeriesRef) -> Vec<(String, [u8; 3], CurveKey)> {
-        let look = &self.looks[s];
-        let on: Vec<&Region> = look.regions.iter().filter(|r| r.on).collect();
-        let regions: Vec<Option<&Region>> = if on.is_empty() { vec![None] } else { on.into_iter().map(Some).collect() };
-        let kind = s.get().kind();
-        let mut out = vec![];
-        for x in &self.selected {
-            let series = x.get();
-            if series.kind() != kind {
-                continue;
-            }
-            let (w, h) = series.size_px();
-            let chans: Vec<usize> = (0..series.channels.len()).filter(|c| look.channels.get(*c).is_some_and(|c| c.on)).collect();
-            for r in &regions {
-                if r.is_some_and(|r| r.roi.x1 > w as i32 || r.roi.y1 > h as i32) {
-                    continue;
-                }
-                for &ch in &chans {
-                    let mut label = vec![];
-                    if self.selected.len() > 1 {
-                        label.push(series.name.clone());
-                    }
-                    if let Some(r) = r {
-                        label.push(format!("Region {}", r.id));
-                    }
-                    if chans.len() > 1 {
-                        label.push(channel_name(series, ch));
-                    }
-                    let color = if self.selected.len() == 1 && chans.len() == 1 {
-                        r.map_or([232; 3], |r| look.color(r.id))
-                    } else if self.selected.len() == 1 && regions.len() == 1 {
-                        let c = lut::colour(look.channels[ch].lut, 550.0);
-                        c.map(|v| ((v * 0.75 + 0.25) * 255.0) as u8)
-                    } else {
-                        theme::SERIES[out.len() % theme::SERIES.len()]
-                    };
-                    let label = if label.is_empty() { series.name.clone() } else { label.join(", ") };
-                    let t = look.t.min(series.times() - 1);
-                    out.push((label, color, CurveKey { series: x.clone(), ch, t, roi: r.map(|r| r.roi) }));
-                }
-            }
-        }
-        out.truncate(48);
-        out
-    }
-
     fn make_lines(&mut self, s: &SeriesRef) {
-        let wanted = self.wanted_curves(s);
+        let wanted = wanted_curves(&self.selected, &self.looks[s]);
         let o = self.settings.options;
         let look = &self.looks[s];
-        let base = |k: &CurveKey| match o.background {
-            Background::Region => look.backdrop.map(|b| CurveKey { roi: Some(b), ..k.clone() }),
-            Background::Series => self.reference.as_ref().filter(|r| r.get().kind() == s.get().kind()).map(|r| CurveKey { series: r.clone(), ch: k.ch.min(r.get().channels.len() - 1), t: 0, roi: None }),
-            _ => None,
-        };
+        let base = |k: &CurveKey| base_of(&o, look, self.reference.as_ref(), k);
         let mut need: Vec<CurveKey> = wanted.iter().map(|w| w.2.clone()).collect();
         need.extend(wanted.iter().filter_map(|w| base(&w.2)));
+        if !look.chosen {
+            // regions from the last time leave the whole image unmeasured, which the first plane is chosen by
+            need.push(CurveKey { series: s.clone(), ch: look.channels.iter().position(|c| c.on).unwrap_or(0), t: look.t, roi: None });
+        }
         let mut seen = HashSet::new();
         need.retain(|k| seen.insert(k.clone()));
         if self.curves.len() > 4000 {
@@ -704,15 +787,13 @@ impl App {
             let (Some(c), true) = (self.curves.get(key), b.as_ref().is_none_or(|b| self.curves.contains_key(b))) else {
                 return; // keep the last complete graph while a region is being dragged
             };
-            let bx = b.as_ref().map(|b| b.series.get().axis_values());
-            let base = b.as_ref().zip(bx.as_ref()).map(|(b, x)| (x.as_slice(), self.curves[b].mean.as_slice()));
-            let raw = profile::Raw { label: label.clone(), color: *color, x: &key.series.get().axis_values(), mean: &c.mean, sd: &c.sd, base };
-            lines.push(profile::build(raw, &o, here));
+            lines.push(line_of((label, *color, key), c, b.as_ref().map(|b| (b, &*self.curves[b])), &o, here));
         }
         if o.compare != Compare::None && lines.len() > 1 {
             lines.extend(profile::compare(&lines[0], &lines[1], o.compare));
         }
         self.lines = lines;
+        self.sources = wanted.into_iter().map(|w| w.2).collect();
         self.lines_made_from = sig;
     }
 
@@ -720,7 +801,9 @@ impl App {
         match (s.kind(), s.axis().map(|d| d.id)) {
             (Kind::Lambda, Some(crate::lif::LAMBDA_EX)) => "Excitation wavelength (nm)",
             (Kind::Lambda, _) => "Emission wavelength (nm)",
+            (Kind::Stack, _) if s.unit().is_empty() => "Plane",
             (Kind::Stack, _) => "Depth (µm)",
+            (Kind::Time, _) if s.unit().is_empty() => "Frame",
             (Kind::Time, _) => "Time (s)",
             _ => "Channel",
         }
@@ -739,6 +822,8 @@ impl App {
     fn plane_name(s: &Series, xs: &[f64], k: usize) -> String {
         match s.kind() {
             Kind::Lambda => format!("{} nm", crate::math::fmt(xs[k])),
+            Kind::Stack if s.unit().is_empty() => format!("Plane {}", k + 1),
+            Kind::Time if s.unit().is_empty() => format!("Frame {}", k + 1),
             Kind::Stack => format!("{} µm", crate::math::fmt(xs[k])),
             Kind::Time => clock(xs[k]),
             Kind::Image => String::new(),
@@ -804,8 +889,94 @@ impl App {
             View::All => s.planes() * s.channels.len() > 1,
             View::Band => s.planes() > 1,
             View::Volume => kind == Kind::Stack,
+            View::Unmixed => kind == Kind::Lambda && self.mixer.outcome.is_some(),
         }
     }
+}
+
+/// Which curves the graph shows: label, colour and where its numbers come from.
+fn wanted_curves(selected: &[SeriesRef], look: &Look) -> Vec<(String, [u8; 3], CurveKey)> {
+    let on: Vec<&Region> = look.regions.iter().filter(|r| r.on).collect();
+    let regions: Vec<Option<&Region>> = if on.is_empty() { vec![None] } else { on.into_iter().map(Some).collect() };
+    let kind = selected[0].get().kind();
+    let mut out = vec![];
+    for x in selected {
+        let series = x.get();
+        if series.kind() != kind {
+            continue;
+        }
+        let (w, h) = series.size_px();
+        let chans: Vec<usize> = (0..series.channels.len()).filter(|c| look.channels.get(*c).is_some_and(|c| c.on)).collect();
+        for r in &regions {
+            if r.is_some_and(|r| r.roi.x1 > w as i32 || r.roi.y1 > h as i32) {
+                continue;
+            }
+            for &ch in &chans {
+                let mut label = vec![];
+                if selected.len() > 1 {
+                    label.push(series.name.clone());
+                }
+                if let Some(r) = r {
+                    label.push(format!("Region {}", r.id));
+                }
+                if chans.len() > 1 {
+                    label.push(channel_name(series, ch));
+                }
+                let color = if selected.len() == 1 && chans.len() == 1 {
+                    r.map_or([232; 3], |r| look.color(r.id))
+                } else if selected.len() == 1 && regions.len() == 1 {
+                    let c = lut::colour(look.channels[ch].lut, 550.0);
+                    c.map(|v| ((v * 0.75 + 0.25) * 255.0) as u8)
+                } else {
+                    theme::SERIES[out.len() % theme::SERIES.len()]
+                };
+                let label = if label.is_empty() { series.name.clone() } else { label.join(", ") };
+                let t = look.t.min(series.times() - 1);
+                out.push((label, color, CurveKey { series: x.clone(), ch, t, roi: r.map(|r| r.roi) }));
+            }
+        }
+    }
+    out.truncate(48);
+    out
+}
+
+/// The curve taken off another one as its background, if it comes from a curve.
+fn base_of(o: &Options, look: &Look, reference: Option<&SeriesRef>, k: &CurveKey) -> Option<CurveKey> {
+    match o.background {
+        Background::Region => look.backdrop.map(|b| CurveKey { roi: Some(b), ..k.clone() }),
+        Background::Series => reference.filter(|r| r.get().kind() == k.series.get().kind()).map(|r| CurveKey { series: r.clone(), ch: k.ch.min(r.get().channels.len() - 1), t: 0, roi: None }),
+        _ => None,
+    }
+}
+
+/// A measured curve with the chosen background, smoothing, scale and fit.
+fn line_of((label, color, key): (&str, [u8; 3], &CurveKey), c: &Curve, base: Option<(&CurveKey, &Curve)>, o: &Options, here: f64) -> Line {
+    let bx = base.map(|b| b.0.series.get().axis_values());
+    let base = base.zip(bx.as_ref()).map(|(b, x)| (x.as_slice(), b.1.mean.as_slice()));
+    profile::build(profile::Raw { label: label.into(), color, x: &key.series.get().axis_values(), mean: &c.mean, sd: &c.sd, base }, o, here)
+}
+
+/// Every how many planes the small pictures are made, and how much each is reduced.
+fn thumb_scale(s: &Series) -> (usize, usize) {
+    let every = s.planes().div_ceil(1024);
+    let (w, h) = s.size_px();
+    let bytes: usize = (0..s.channels.len()).map(|c| w * h * s.planes().div_ceil(every) * s.pixel(c).bytes()).sum();
+    (every, (1..).find(|f| bytes / (f * f) <= THUMB_BUDGET && w.max(h) / f <= 1024).unwrap())
+}
+
+/// The plane to begin with: the brightest one, but the first of a time series.
+fn first_plane(s: &Series, mean: &[f64]) -> usize {
+    if s.kind() == Kind::Time { 0 } else { (0..mean.len()).max_by(|a, b| mean[*a].total_cmp(&mean[*b])).unwrap_or(0) }
+}
+
+/// The channels switched on, in their colours, added up as RGBA.
+fn merged(s: &SeriesRef, look: &Look, k: usize, t: usize, reduce: usize) -> Result<(Vec<u8>, usize, usize), String> {
+    let x = s.get().axis_values()[k];
+    let on: Vec<(usize, &Channel)> = look.channels.iter().enumerate().filter(|c| c.1.on).collect();
+    let planes: Vec<Plane> = on.iter().map(|(ch, _)| data::plane(&PlaneKey { series: s.clone(), ch: *ch, k, t, reduce })).collect();
+    let layers: Vec<_> = planes.iter().zip(&on).map(|(p, (_, c))| (p, lut::table(c.lut, x), (c.lo, c.hi))).collect();
+    let first = planes.first().ok_or("No channel is switched on")?;
+    Ok((crate::export::colourise(&layers), first.w, first.h))
 }
 
 /// Height of the menu bar.
@@ -852,9 +1023,9 @@ impl eframe::App for App {
             if layout.right {
                 egui::SidePanel::right("properties").default_width((wide.x * 0.2).clamp(252.0, 300.0)).width_range(250.0..=460.0).frame(theme::dock()).show(ctx, |ui| self.side_panel(ui, s));
             }
-            if layout.bottom && (self.view != View::Volume || layout.tab != Tab::Profile) {
+            if layout.bottom && (self.view != View::Volume || !matches!(layout.tab, Tab::Profile)) {
                 // bars need less room than a graph
-                let (id, high) = if s.get().kind() == Kind::Image { ("bars", 150.0) } else { ("profile", (wide.y * 0.28).clamp(196.0, 360.0)) };
+                let (id, high) = if s.get().kind() == Kind::Image && matches!(layout.tab, Tab::Profile | Tab::Results | Tab::Messages) { ("bars", 150.0) } else { ("profile", (wide.y * 0.28).clamp(196.0, 360.0)) };
                 egui::TopBottomPanel::bottom(id).resizable(true).default_height(high).height_range(110.0..=wide.y * 0.65).frame(theme::dock()).show(ctx, |ui| self.bottom_dock(ui, s));
             }
         }
@@ -886,18 +1057,24 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.keep();
         eframe::set_value(storage, "settings", &self.settings);
+        eframe::set_value(storage, "kept", &self.kept);
     }
 }
 
 impl App {
     /// A fit that does not suit the kind of series shown is switched off rather than drawn as nonsense.
     fn fits_time_only(&self) -> bool {
-        match (self.settings.options.fit, self.current().map(|s| s.get().kind())) {
-            (Fit::Exponential, Some(k)) => k != Kind::Time,
-            (Fit::Gauss(_), Some(k)) => k == Kind::Time || k == Kind::Image,
-            _ => false,
-        }
+        self.current().is_some_and(|s| !fit_suits(self.settings.options.fit, s.get().kind()))
+    }
+}
+
+fn fit_suits(f: Fit, k: Kind) -> bool {
+    match f {
+        Fit::Exponential => k == Kind::Time,
+        Fit::Gauss(_) => matches!(k, Kind::Lambda | Kind::Stack),
+        Fit::None => true,
     }
 }
 
@@ -926,7 +1103,7 @@ impl App {
                 let all: Vec<SeriesRef> = self.files.iter().flat_map(|f| (0..f.series.len()).map(|idx| SeriesRef { file: f.clone(), idx })).collect();
                 self.select(all[n[0] as usize].clone(), word == "add");
             }
-            "view" => self.view = [View::Plane, View::All, View::Band, View::Volume][n[0] as usize],
+            "view" => self.view = [View::Plane, View::All, View::Band, View::Volume, View::Unmixed][n[0] as usize],
             "region" => {
                 let shape = if n.len() > 4 { Shape::Ellipse } else { Shape::Rect };
                 let l = self.look(&s.unwrap());
@@ -944,7 +1121,7 @@ impl App {
             "size" => ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(n[0], n[1]))),
             "zoom" => self.zoom = n[0],
             "act" => {
-                let all = action::KEYS.iter().map(|k| k.0).chain([Action::FullRange, Action::ResetLayout, Action::ShowTab(Tab::Results), Action::ShowTab(Tab::Messages), Action::ShowTab(Tab::Profile), Action::About, Action::ClearRegions, Action::ScaleBar, Action::Sample]);
+                let all = action::KEYS.iter().map(|k| k.0).chain([Action::FullRange, Action::ResetLayout, Action::ShowTab(Tab::Results), Action::ShowTab(Tab::Messages), Action::ShowTab(Tab::Compare), Action::ExportMany, Action::ExportMovie, Action::ShowTab(Tab::Beads), Action::ShowTab(Tab::Unmixing), Action::RefCurves, Action::RefBrightest, Action::RefFind, Action::RefRefine, Action::RefCount, Action::RefClear, Action::RefPixel, Action::Unmix, Action::FindBeads, Action::FollowBeads, Action::ClearBeads, Action::ShowTab(Tab::Profile), Action::About, Action::ClearRegions, Action::ScaleBar, Action::Sample]);
                 let a = all.into_iter().find(|a| a.label() == rest).unwrap_or_else(|| panic!("unknown action {rest}"));
                 self.run(a, ctx);
             }
@@ -953,6 +1130,23 @@ impl App {
             "compare" => self.settings.options.compare = [Compare::None, Compare::Difference, Compare::Ratio][n[0] as usize],
             "sd" => self.settings.options.sd = n[0] > 0.0,
             "ion" => drop(self.settings.ions.insert(n[0] as usize)),
+            "beads" => {
+                use beads::Part::*;
+                self.settings.beads.part = [Table, Intensity, Radial, Diffusion][n[0] as usize];
+                self.beads.get_mut(&s.unwrap()).unwrap().picked = (n.len() > 1).then(|| n[1] as usize - 1);
+            }
+            "chart" => self.demo_chart(&n),
+            // as if the program was left and started again with the same files
+            "again" => {
+                self.keep();
+                self.looks.clear();
+                self.history.clear();
+                self.after_select();
+            }
+            "export" => self.demo_export(rest, ctx),
+            "beadsize" => self.settings.beads.set_size(n[0] as f64, n[1] as f64),
+            "pixel" => self.mixer.pixel = Some((n[0] as usize, n[1] as usize)),
+            "spectra" => self.references_from_file(rest.as_ref()),
             "volume" => (self.settings.volume.mode, self.settings.volume.depth) = (n[0] as i32, n[1] > 0.0),
             "tiff" => {
                 let s = s.unwrap();

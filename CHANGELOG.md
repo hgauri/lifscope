@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.62.0] - 2026-12-23
+### Added
+- **Opens TIFF, TIFF stacks (also from ImageJ, and OME-TIFF), PNG and JPEG**, with the pixel size, spacing, times and channels the file states. Nothing is made up: without a pixel size there is no scale bar.
+- **Beads**: finds round beads, droplets or cells, says when their outlines are unclear, follows them through time, and measures intensity, radial profiles and how fast dye diffuses in (three estimates, with R² and whether to rely on them).
+- **Unmixing** of lambda scans: references from regions, pixels, CSV files or other series, or found in the scan itself; maps of the amounts, residual, best match and the fit at a pixel; maps saved as a 32-bit TIFF.
+- **Compare**: series or regions as bars or points, replicates grouped with SD or SEM, placed by ionic radius or any other value, with a control drawn as a line.
+- **Export several series** at once: TIFF stacks, pictures, curves, graphs, movies and one results table. Files that exist are never replaced.
+- **Movies** through time, depth or wavelength as MP4 (with ffmpeg installed), AVI or GIF, with scale bar, time and channel names.
+- **Regions, background and display ranges come back** when a file is opened again. They are kept with the program's settings, not in the file.
+- Shift and click in the explorer selects everything of the same kind in between.
+- A fifth series in the sample: dye diffusing into beads.
+
 ## [0.61.0] - 2026-12-22
 ### Changed
 - **The program is now called LifScope** (it was Lambda Scan Viewer): `LifScope.exe`, window title, sample file and scripted checks (`LIFSCOPE_DEMO`). Settings and the window layout carry over at the first start.
