@@ -267,13 +267,12 @@ impl App {
             text += &format!("  ({}, {} µm)", fmt(x as f64 * px), fmt(y as f64 * px));
         }
         text += "    ";
-        if series.mosaic.is_none() && !matches!(self.view, View::Band | View::Unmixed) {
+        if !matches!(self.view, View::Band | View::Unmixed) {
             let look = &self.looks[s];
             for (c, _) in look.channels.iter().enumerate().filter(|(i, c)| t.ch.map_or(c.on, |t| t == *i)) {
-                let one = Roi { shape: Shape::Rect, x0: x as i32, y0: y as i32, x1: x as i32 + 1, y1: y as i32 + 1 };
-                let raw = series.plane(&s.file.map, c, t.k, look.t);
+                let Some(raw) = series.one(&s.file.map, c, t.k, look.t, (x, y)) else { break };
                 let name = if series.channels.len() > 1 { channel_name(series, c) } else { "Intensity".into() };
-                text += &format!("  {name}: {}", fmt(data::stats(&raw, series.pixel(c), (w, h), Some(one)).0));
+                text += &format!("  {name}: {}", fmt(data::stats(&raw, series.pixel(c), (1, 1), None).0));
             }
         }
         self.probe = Some(text);

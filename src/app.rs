@@ -586,9 +586,9 @@ impl App {
                 News::Folder(path, found, left) => {
                     self.opening -= 1;
                     if found.is_empty() {
-                        self.say(format!("No .lif files or images in {}", path.display()), true);
+                        self.say(format!("No .lif files, .czi files or images in {}", path.display()), true);
                     } else if left > 0 {
-                        self.say(format!("Opened the .lif files in {}. The folder also has {left} image files; drop them on the window to open them.", files::name_of(&path)), false);
+                        self.say(format!("Opened the microscope files in {}. The folder also has {left} image files; drop them on the window to open them.", files::name_of(&path)), false);
                     }
                     self.load(crate::pictures::groups(found));
                 }
@@ -1005,6 +1005,9 @@ impl eframe::App for App {
             self.settings.options.fit = Fit::None;
         }
         let current = self.current();
+        if let Some(e) = current.as_ref().and_then(|s| s.get().blocks.as_ref()?.trouble.try_lock().ok()?.take()) {
+            self.say(format!("{}: {e}", current.as_ref().unwrap().file.file_name()), true);
+        }
         if let Some(s) = &current {
             self.remember(s);
         }

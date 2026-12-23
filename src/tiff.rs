@@ -161,8 +161,8 @@ fn imagej_luts(counts: &[u64], meta: &[u8]) -> Vec<[u8; 3]> {
 }
 
 /// The plain colour a lookup table runs to, or gray.
-fn lut_name(top: [f64; 3]) -> &'static str {
-    const PURE: [(&str, [f64; 3]); 7] = [("Gray", [1.0, 1.0, 1.0]), ("Red", [1.0, 0.0, 0.0]), ("Green", [0.0, 1.0, 0.0]), ("Blue", [0.0, 0.0, 1.0]), ("Cyan", [0.0, 1.0, 1.0]), ("Magenta", [1.0, 0.0, 1.0]), ("Yellow", [1.0, 1.0, 0.0])];
+pub(crate) fn lut_name(top: [f64; 3]) -> &'static str {
+    const PURE: [(&str, [f64; 3]); 8] = [("Orange", [1.0, 0.5, 0.0]), ("Gray", [1.0, 1.0, 1.0]), ("Red", [1.0, 0.0, 0.0]), ("Green", [0.0, 1.0, 0.0]), ("Blue", [0.0, 0.0, 1.0]), ("Cyan", [0.0, 1.0, 1.0]), ("Magenta", [1.0, 0.0, 1.0]), ("Yellow", [1.0, 1.0, 0.0])];
     let long = |v: [f64; 3]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
     let along = |v: [f64; 3]| (0..3).map(|i| v[i] * top[i]).sum::<f64>() / (long(v) * long(top)).max(1e-9);
     PURE.iter().max_by(|a, b| along(a.1).total_cmp(&along(b.1))).filter(|p| along(p.1) > 0.9).map_or("Gray", |p| p.0)
@@ -496,7 +496,7 @@ pub fn open(path: &Path) -> Result<Lif, String> {
             dims.push(along(T, l.n[2], l.dt, "s"));
         }
         let name = if i == 0 { stem.clone() } else { format!("{stem}, {} × {} px", p.w, p.h) };
-        let mut s = Series { name: name.clone(), path: name, dims, channels, offset: 0, size: bytes.len(), ex: None, em: None, band: None, stamps: None, details: vec![], mosaic: None, starts: Some(places) };
+        let mut s = Series { name: name.clone(), path: name, dims, channels, offset: 0, size: bytes.len(), ex: None, em: None, band: None, stamps: None, details: vec![], mosaic: None, starts: Some(places), blocks: None };
         if !s.in_bounds(bytes.len()) {
             return Err("The file ends too early; it may be cut off".into());
         }
