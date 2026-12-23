@@ -73,8 +73,6 @@ jobs:
           kill $! 2>/dev/null && echo "It did not end by itself" && exit 1
           rm -f shots/settings.ron
           test "$(ls shots | wc -l)" -eq 3
-          sips -g pixelWidth shots/scan.png # TEMPORARY
-          for f in scan volume keys; do sips -Z 1300 -s format jpeg -s formatOptions 60 shots/$f.png --out /tmp/$f.jpg >/dev/null; echo "PIC $f"; base64 -b 200 -i /tmp/$f.jpg | sed 's/^/B64 /'; done # TEMPORARY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-pictures

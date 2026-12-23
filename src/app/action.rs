@@ -140,7 +140,7 @@ impl Action {
             CopyCurves => "Copy curves",
             SaveResults => "Export results as CSV…",
             CopyResults => "Copy results",
-            Quit => "Exit",
+            Quit => if cfg!(target_os = "macos") { "Quit" } else { "Exit" },
             Undo => "Undo region change",
             Redo => "Redo region change",
             RemoveRegion => "Remove region",
