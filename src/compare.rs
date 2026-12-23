@@ -173,9 +173,12 @@ pub fn chart_svg(items: &[Item], reference: Option<&Item>, o: &Chart, y_name: &s
             let off = (j as f64 / (d.len() - 1) as f64 - 0.5) * wide * 0.5;
             let _ = write!(s, r#"<circle cx="{:.2}" cy="{:.2}" r="1.7" fill="{paper}" stroke="{text}" stroke-width=".8"/>"#, x + off, py(*y));
         }
-        if !o.points && !o.by_value && width(&fmt(i.mean)) < step {
+        // a group is written with its spread where there is room
+        let spread = Some(format!("{} ± {}", fmt(i.mean), fmt(bar(i)))).filter(|t| !i.values.is_empty() && bar(i) > 0.0 && width(t) < step);
+        let value = spread.unwrap_or_else(|| fmt(i.mean));
+        if !o.points && !o.by_value && width(&value) < step {
             let up = d.iter().copied().fold(i.mean + bar(i), f64::max).max(0.0);
-            let _ = write!(s, r#"<text x="{x:.2}" y="{:.2}" text-anchor="middle">{}</text>"#, py(up) - 3.5, fmt(i.mean));
+            let _ = write!(s, r#"<text x="{x:.2}" y="{:.2}" text-anchor="middle">{value}</text>"#, py(up) - 3.5);
         }
         if o.by_value {
             // the name beside its point, above the error bar

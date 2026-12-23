@@ -139,7 +139,8 @@ impl App {
                         if h.saturated > 0.0 {
                             ui.horizontal(|ui| {
                                 ui.label(egui::RichText::new(Icon::TriangleAlert.glyph()).font(theme::icon_font(13.0)).color(theme::WARNING));
-                                ui.label(egui::RichText::new(format!("{} of pixels at detector maximum", share(h.saturated))).small().color(theme::WARNING)).on_hover_text("These pixels were brighter than the detector could count, so their values are too low.");
+                                let (what, why) = if s.file.picture { ("the highest value", "The file can hold no higher number, so these pixels may have been brighter.") } else { ("detector maximum", "These pixels were brighter than the detector could count, so their values are too low.") };
+                                ui.label(egui::RichText::new(format!("{} of pixels at {what}", share(h.saturated))).small().color(theme::WARNING)).on_hover_text(why);
                             });
                         }
                         if over > h.saturated {

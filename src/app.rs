@@ -758,6 +758,10 @@ impl App {
         let base = |k: &CurveKey| base_of(&o, look, self.reference.as_ref(), k);
         let mut need: Vec<CurveKey> = wanted.iter().map(|w| w.2.clone()).collect();
         need.extend(wanted.iter().filter_map(|w| base(&w.2)));
+        if !look.chosen {
+            // regions from the last time leave the whole image unmeasured, which the first plane is chosen by
+            need.push(CurveKey { series: s.clone(), ch: look.channels.iter().position(|c| c.on).unwrap_or(0), t: look.t, roi: None });
+        }
         let mut seen = HashSet::new();
         need.retain(|k| seen.insert(k.clone()));
         if self.curves.len() > 4000 {

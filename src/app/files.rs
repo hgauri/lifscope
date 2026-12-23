@@ -272,7 +272,7 @@ impl App {
                     _ => s.get().planes().to_string(),
                 };
                 p.text(pos2(r.right() - 12.0, r.center().y), Align2::RIGHT_CENTER, &count, FontId::proportional(theme::SMALL), theme::MUTED);
-                text(x + 24.0, r.right() - if count.is_empty() { 8.0 } else { 40.0 }, &s.get().name, FontId::proportional(theme::BODY), if at == Some(0) { Color32::WHITE } else { theme::TEXT });
+                text(x + 24.0, r.right() - if count.is_empty() { 8.0 } else { 40.0 }, &if alone { s.file.file_name() } else { s.get().name.clone() }, FontId::proportional(theme::BODY), if at == Some(0) { Color32::WHITE } else { theme::TEXT });
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, at.is_some(), &s.get().name));
                 if resp.clicked() {
                     let m = ui.input(|i| i.modifiers);

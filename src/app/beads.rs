@@ -20,6 +20,8 @@ pub(super) enum Part {
 #[serde(default)]
 pub(super) struct BeadSettings {
     pub part: Part,
+    /// The channel that shows the outlines; None picks the one with the clearest.
+    outline: Option<usize>,
     /// Find the usual size first instead of using `size`.
     auto_size: bool,
     /// Smallest and largest diameter in pixels.
@@ -44,7 +46,7 @@ pub(super) struct BeadSettings {
 impl Default for BeadSettings {
     fn default() -> Self {
         let fit = diffusion::Options::default();
-        BeadSettings { part: Part::Table, auto_size: true, size: (20.0, 60.0), edge: 45.0, cut: false, share: 85.0, relative: false, rings: 30, far: 1.0, through: false, at: [0.1, 0.5, 0.9], surface: fit.surface, fit_to: fit.fit_to }
+        BeadSettings { part: Part::Table, outline: None, auto_size: true, size: (20.0, 60.0), edge: 45.0, cut: false, share: 85.0, relative: false, rings: 30, far: 1.0, through: false, at: [0.1, 0.5, 0.9], surface: fit.surface, fit_to: fit.fit_to }
     }
 }
 
@@ -155,7 +157,7 @@ impl App {
         let how = Search { radii: (!o.auto_size).then_some((o.size.0 / 2.0, o.size.1.max(o.size.0) / 2.0)), coverage: o.edge / 100.0, cut: o.cut };
         let (k, t) = (look.k, look.t);
         // the outlines are often clearest in transmitted light, so channels that are switched off count too
-        let chans: Vec<usize> = (0..look.channels.len()).collect();
+        let chans: Vec<usize> = (0..look.channels.len()).filter(|c| o.outline.filter(|c| *c < look.channels.len()).is_none_or(|x| x == *c)).collect();
         // in a time series the outlines should last: a dye that comes in changes them
         let n = s.get().planes();
         let judge = if s.get().kind() == Kind::Time { vec![n / 2, n - 1] } else { vec![] };
@@ -279,6 +281,9 @@ impl App {
     pub(super) fn bead_settings(&mut self, ui: &mut Ui, s: &SeriesRef) {
         let (unit, per) = s.get().pixel_um().map_or((" px", 1.0), |p| (" µm", p));
         let o = &mut self.settings.beads;
+        if s.get().channels.len() > 1 {
+            theme::row(ui, "Outlines in", |ui| outline(ui, s, o));
+        }
         theme::row(ui, "Diameter", |ui| theme::pick(ui, "bead size", &mut o.auto_size, &[(true, "Find by itself"), (false, "Set a range")]));
         if !o.auto_size {
             theme::row(ui, "", |ui| {
@@ -393,10 +398,13 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.label(egui::RichText::new(theme::Icon::TriangleAlert.glyph()).font(theme::icon_font(14.0)).color(theme::ERROR));
-                ui.label(format!("Only {clear} of {n} circles have a clear outline. Check them on the image, or set the diameter and find again."));
+                ui.label(format!("Only {clear} of {n} circles have a clear outline. Check them on the image, or change the diameter or the outline channel."));
                 let o = &mut self.settings.beads;
                 if bead_size(ui, s, o, 104.0) {
                     o.auto_size = false;
+                }
+                if s.get().channels.len() > 1 {
+                    ui.allocate_ui(vec2(130.0, theme::CONTROL), |ui| outline(ui, s, o));
                 }
                 self.word(ui, Action::FindBeads);
             });
@@ -701,6 +709,14 @@ impl App {
             }
         });
     }
+}
+
+fn outline(ui: &mut Ui, s: &SeriesRef, o: &mut BeadSettings) {
+    let names: Vec<String> = (0..s.get().channels.len()).map(|c| channel_name(s.get(), c)).collect();
+    // a choice made in a file with more channels
+    o.outline = o.outline.filter(|c| *c < names.len());
+    let options: Vec<(Option<usize>, &str)> = std::iter::once((None, "Clearest channel")).chain(names.iter().enumerate().map(|(i, n)| (Some(i), n.as_str()))).collect();
+    theme::pick(ui, "outline channel", &mut o.outline, &options);
 }
 
 /// Smallest and largest diameter to look for; true when one was changed.
