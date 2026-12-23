@@ -1,8 +1,10 @@
-//! LifScope: Leica .lif files and image stacks: lambda scans, channels, z-stacks and time series.
-#![allow(clippy::type_complexity)]
+//! LifScope: Leica .lif files, Zeiss .czi files and image stacks: lambda scans, channels, z-stacks and time series.
+// series are told apart by the address of their file, so what a file keeps in mind does not matter as a key
+#![allow(clippy::type_complexity, clippy::mutable_key_type)]
 pub mod app;
 pub mod beads;
 pub mod compare;
+pub mod czi;
 pub mod data;
 mod demo;
 pub mod diffusion;

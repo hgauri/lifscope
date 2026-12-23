@@ -4,6 +4,11 @@ use crate::theme::Icon;
 use eframe::egui::{Align2, FontId, Rect, Sense, Stroke, Ui, pos2, vec2};
 use std::path::Path;
 
+/// A file straight from a microscope rather than an image.
+fn is_scan(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lif")) || crate::czi::is_czi(p)
+}
+
 enum Row {
     File(usize),
     Group(String),
@@ -22,15 +27,15 @@ impl App {
             self.opening += 1;
             let (tx, ctx) = (self.news.0.clone(), ctx.clone());
             std::thread::spawn(move || {
-                // next to Leica files the images are mostly exports of them
-                let (lifs, images) = (crate::lif::find_lifs(&f), crate::pictures::find(&f));
-                let _ = tx.send(if lifs.is_empty() { News::Folder(f, images, 0) } else { News::Folder(f, lifs, images.len()) });
+                // next to microscope files the images are mostly exports of them
+                let (scans, images) = (crate::lif::find_files(&f, is_scan), crate::pictures::find(&f));
+                let _ = tx.send(if scans.is_empty() { News::Folder(f, images, 0) } else { News::Folder(f, scans, images.len()) });
                 ctx.request_repaint();
             });
         }
-        let (good, others): (Vec<_>, Vec<_>) = files.into_iter().partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lif")) || crate::pictures::is_picture(p));
+        let (good, others): (Vec<_>, Vec<_>) = files.into_iter().partition(|p| is_scan(p) || crate::pictures::is_picture(p));
         if let Some(o) = others.first() {
-            self.say(format!("{} is not a .lif, TIFF, PNG or JPEG file", name_of(o)), true);
+            self.say(format!("{} is not a .lif, .czi, TIFF, PNG or JPEG file", name_of(o)), true);
         }
         self.load(crate::pictures::groups(good));
     }
@@ -45,7 +50,13 @@ impl App {
         let tx = self.news.0.clone();
         std::thread::spawn(move || {
             for p in paths {
-                let r = if crate::pictures::is_picture(&p[0]) { crate::pictures::open(&p) } else { Lif::open(&p[0]) };
+                let r = if crate::pictures::is_picture(&p[0]) {
+                    crate::pictures::open(&p)
+                } else if crate::czi::is_czi(&p[0]) {
+                    crate::czi::open(&p[0])
+                } else {
+                    Lif::open(&p[0])
+                };
                 if tx.send(News::Opened(p[0].clone(), r)).is_err() {
                     return;
                 }
@@ -56,8 +67,8 @@ impl App {
     pub(super) fn open_files(&mut self, ctx: &egui::Context) {
         let start = self.settings.recent.first().and_then(|p| if p.is_dir() { Some(p.as_path()) } else { p.parent() }).map(Path::to_path_buf);
         let images = crate::pictures::ENDINGS;
-        let all: Vec<&str> = ["lif"].into_iter().chain(images).collect();
-        let mut d = rfd::FileDialog::new().add_filter("Leica files and images", &all).add_filter("Leica image files", &["lif"]).add_filter("TIFF, PNG and JPEG", &images);
+        let all: Vec<&str> = ["lif", "czi"].into_iter().chain(images).collect();
+        let mut d = rfd::FileDialog::new().add_filter("Microscope files and images", &all).add_filter("Leica image files", &["lif"]).add_filter("Zeiss image files", &["czi"]).add_filter("TIFF, PNG and JPEG", &images);
         if let Some(s) = start {
             d = d.set_directory(s);
         }
@@ -330,7 +341,7 @@ impl App {
         let area = Rect::from_center_size(r.center() - vec2(0.0, 20.0), vec2(w, 280.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
             ui.label(egui::RichText::new("No file open").font(theme::strong(theme::TITLE)));
-            theme::hint(ui, "Open Leica .lif files, TIFF stacks, PNG or JPEG images, or drop files or folders here.");
+            theme::hint(ui, "Open Leica .lif files, Zeiss .czi files, TIFF stacks, PNG or JPEG images, or drop files or folders here.");
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 for a in [Action::OpenFiles, Action::OpenFolder, Action::Sample] {

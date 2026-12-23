@@ -160,7 +160,7 @@ impl App {
                             ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
                         } else {
                             let tip = match (self.current().is_some(), self.view, self.settings.tool) {
-                                (false, ..) => "Open a .lif file or an image to begin",
+                                (false, ..) => "Open a .lif file, a .czi file or an image to begin",
                                 (_, View::Volume, _) => "Drag to turn, Shift and drag to move, scroll to zoom",
                                 (_, _, Tool::Hand) => "Drag to move the image, scroll to zoom",
                                 _ => "Drag on the image to measure a region, Shift and drag to mark the background",
@@ -202,7 +202,7 @@ impl App {
                 Dialog::About => {
                     ui.set_width(380.0);
                     title(ui, concat!("LifScope ", env!("CARGO_PKG_VERSION")));
-                    ui.label("Viewer for Leica .lif files and image stacks: lambda scans, channels, z-stacks and time series.");
+                    ui.label("Viewer for Leica .lif files, Zeiss .czi files and image stacks: lambda scans, channels, z-stacks and time series.");
                     ui.add_space(4.0);
                     theme::hint(ui, "Files are only read. Contrast, colours and zoom change the display, never the recorded counts: curves, tables and TIFF exports use the counts as recorded.");
                     ui.add_space(4.0);

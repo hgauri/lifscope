@@ -104,6 +104,8 @@ pub struct Series {
     pub mosaic: Option<(Vec<(usize, usize)>, (usize, usize))>,
     /// Where every plane starts, channel by channel, then z, then t, if they are not evenly spaced.
     pub starts: Option<Vec<usize>>,
+    /// The blocks the planes of a .czi file are made of.
+    pub blocks: Option<Arc<crate::czi::Blocks>>,
 }
 
 impl Series {
@@ -161,6 +163,13 @@ impl Series {
         if self.kind() == Kind::Time { 1 } else { self.dim(T).map_or(1, |d| d.n) }
     }
 
+    /// Seconds since the first time point, if the file says.
+    pub fn time_of(&self, t: usize) -> Option<f64> {
+        let d = self.dim(T)?;
+        let v = self.stamps.clone().or_else(|| (d.unit == "s" && d.length > 0.0).then(|| d.values()))?;
+        Some(v.get(t)? - v[0])
+    }
+
     pub fn tile_size(&self) -> (usize, usize) {
         (self.dim(X).map_or(1, |d| d.n), self.dim(Y).map_or(1, |d| d.n))
     }
@@ -198,6 +207,10 @@ impl Series {
 
     /// One image: channel, position along the axis, time point. Borrowed from the file when the pixels lie in order there.
     pub fn plane<'a>(&self, map: &'a [u8], ch: usize, k: usize, t: usize) -> Cow<'a, [u8]> {
+        if let Some(b) = &self.blocks {
+            let (z, t) = self.depth_and_time(k, t);
+            return b.plane(map, ch, k, z, t);
+        }
         let Some((places, (h, w))) = &self.mosaic else { return self.tile(map, ch, k, t, 0) };
         let bpp = self.pixel(ch).bytes();
         let (tw, th) = self.tile_size();
@@ -210,6 +223,31 @@ impl Series {
             }
         }
         Cow::Owned(out)
+    }
+
+    fn depth_and_time(&self, k: usize, t: usize) -> (usize, usize) {
+        let at = |id, i: usize| i.min(self.dim(id).map_or(1, |d| d.n) - 1);
+        match self.kind() {
+            Kind::Stack => (at(Z, k), at(T, t)),
+            Kind::Time => (0, at(T, k)),
+            _ => (0, at(T, t)),
+        }
+    }
+
+    /// The bytes of one pixel, without putting the plane together. None for the mosaics of .lif files.
+    pub fn one<'a>(&self, map: &'a [u8], ch: usize, k: usize, t: usize, (x, y): (usize, usize)) -> Option<Cow<'a, [u8]>> {
+        if let Some(b) = &self.blocks {
+            let (z, t) = self.depth_and_time(k, t);
+            return Some(Cow::Owned(b.pixel(map, ch, k, z, t, (x, y))));
+        }
+        if self.mosaic.is_some() {
+            return None;
+        }
+        let (at, bpp) = (y * self.tile_size().0 + x, self.pixel(ch).bytes());
+        Some(match self.tile(map, ch, k, t, 0) {
+            Cow::Borrowed(p) => Cow::Borrowed(&p[at * bpp..(at + 1) * bpp]),
+            Cow::Owned(p) => Cow::Owned(p[at * bpp..(at + 1) * bpp].to_vec()),
+        })
     }
 
     fn tile<'a>(&self, map: &'a [u8], ch: usize, k: usize, t: usize, m: usize) -> Cow<'a, [u8]> {
@@ -295,7 +333,7 @@ pub struct Lif {
     pub path: PathBuf,
     pub series: Vec<Arc<Series>>,
     pub map: Bytes,
-    /// A PNG, JPEG or TIFF file rather than a .lif.
+    /// A PNG, JPEG, TIFF or .czi file rather than a .lif.
     pub picture: bool,
 }
 
@@ -451,6 +489,7 @@ fn parse_series(el: Node, blocks: &HashMap<String, (usize, usize)>) -> Option<Se
         details: vec![],
         mosaic,
         starts: None,
+        blocks: None,
     };
     s.details = details(el, &s, &active);
     Some(s)
@@ -636,11 +675,6 @@ fn details(el: Node, s: &Series, active: &[&Detector]) -> Vec<(String, String)> 
         add(&d.name, t);
     }
     out
-}
-
-/// The .lif files of a folder and its subfolders.
-pub fn find_lifs(folder: &Path) -> Vec<PathBuf> {
-    find_files(folder, |p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lif")))
 }
 
 /// Files of a folder and its subfolders in natural order; hidden folders and the viewer's own exports are skipped.

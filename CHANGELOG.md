@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.0.0] - 2026-12-23
+### Added
+- **Opens Zeiss `.czi` files**: z-stacks, time series, channels, tile scans, colour images and well plates, with one series for every position, named after its well. Pixel size, plane spacing, frame times, channel names and colours, dyes, lasers and exposures come from the file, and nothing is made up where it says nothing.
+- Spectral scans from Zeiss detectors open as lambda scans, with everything that works on them. Other channels recorded with them become a series of their own.
+- Reads uncompressed blocks and those packed with Zstd, JPEG XR, JPEG or LZW, in 8 or 16 bits, 32-bit integers and floating point. Blocks are unpacked when they are looked at, so large files open at once.
+- An image of more than 400 megapixels opens from a reduced copy in the file, and its metadata say so.
+- A file that is damaged, or packed in a way that cannot be read, gives a message instead of a black image.
+### Changed
+- The slider for time points of z-stacks and lambda scans shows the time, where the file records it.
+- An export that fails names each reason once instead of once per series, and makes the folder if it is missing.
+- The colours of TIFF channels can be orange, where it was yellow or red before.
+
 ## [0.62.0] - 2026-12-23
 ### Added
 - **Opens TIFF, TIFF stacks (also from ImageJ, and OME-TIFF), PNG and JPEG**, with the pixel size, spacing, times and channels the file states. Nothing is made up: without a pixel size there is no scale bar.

@@ -228,6 +228,7 @@ impl Batch {
     fn run(self, folder: &Path, mut tick: impl FnMut(f32) -> bool) -> Result<String, String> {
         let n = self.list.len();
         let (mut table, mut failed) = (String::new(), vec![]);
+        std::fs::create_dir_all(folder).map_err(|e| format!("Nothing was exported, because the folder {} cannot be used: {e}", folder.display()))?;
         for (i, (s, look)) in self.list.iter().enumerate() {
             if !tick(i as f32 / n as f32) {
                 return Err("Export cancelled. The files written so far are kept.".into());
@@ -235,7 +236,7 @@ impl Batch {
             match self.one(s, look.clone(), folder, &mut |p| tick((i as f32 + p) / n as f32)) {
                 Ok(rows) => table += &rows,
                 Err(e) if e == "Cancelled" => return Err("Export cancelled. The files written so far are kept.".into()),
-                Err(e) => failed.push(format!("{} ({e})", s.get().name)),
+                Err(e) => failed.push((s.get().name.clone(), e)),
             }
         }
         if self.settings.export.results && !table.is_empty() {
@@ -245,8 +246,41 @@ impl Batch {
         let into = files::name_of(folder);
         match failed.len() {
             0 => Ok(format!("Exported {n} series to {into}")),
-            f => Err(format!("Exported {} of {n} series to {into}. Not exported: {}", n - f, failed.join(", "))),
+            f => Err(format!("Exported {} of {n} series to {into}. Not exported: {}", n - f, reasons(&failed))),
         }
+    }
+}
+
+/// Every reason once, with the first few series it stopped.
+fn reasons(failed: &[(String, String)]) -> String {
+    let mut seen: Vec<(&str, Vec<&str>)> = vec![];
+    for (name, why) in failed {
+        match seen.iter_mut().find(|s| s.0 == why) {
+            Some(s) => s.1.push(name),
+            None => seen.push((why, vec![name])),
+        }
+    }
+    let more = seen.len().saturating_sub(3);
+    let mut out: Vec<String> = seen
+        .iter()
+        .take(3)
+        .map(|(why, names)| {
+            let rest = names.len().saturating_sub(3);
+            format!("{}{} ({why})", names[..names.len() - rest].join(", "), if rest > 0 { format!(" and {rest} more") } else { String::new() })
+        })
+        .collect();
+    if more > 0 {
+        out.push(format!("others for {more} more reasons"));
+    }
+    out.join("; ")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_reason_is_given_once() {
+        let failed: Vec<(String, String)> = (0..86).map(|i| (format!("S{i}"), if i == 85 { "no" } else { "disk full" }.into())).collect();
+        assert_eq!(super::reasons(&failed), "S0, S1, S2 and 82 more (disk full); S85 (no)");
     }
 }
 
