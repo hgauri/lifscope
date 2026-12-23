@@ -52,6 +52,7 @@ impl Default for BeadSettings {
 
 impl BeadSettings {
     /// Smallest and largest diameter in pixels.
+    #[cfg(any(debug_assertions, feature = "script"))]
     pub fn set_size(&mut self, from: f64, to: f64) {
         (self.auto_size, self.size) = (false, (from, to));
     }

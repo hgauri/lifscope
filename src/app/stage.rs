@@ -272,6 +272,10 @@ impl App {
             for (c, _) in look.channels.iter().enumerate().filter(|(i, c)| t.ch.map_or(c.on, |t| t == *i)) {
                 let Some(raw) = series.one(&s.file.map, c, t.k, look.t, (x, y)) else { break };
                 let name = if series.channels.len() > 1 { channel_name(series, c) } else { "Intensity".into() };
+                if !series.recorded(&s.file.map, c, t.k, look.t, (x, y)) {
+                    text += &format!("  {name}: not recorded");
+                    continue;
+                }
                 text += &format!("  {name}: {}", fmt(data::stats(&raw, series.pixel(c), (1, 1), None).0));
             }
         }
@@ -502,13 +506,16 @@ impl App {
         let quad = Quad { tex, lut, layer: 0, dst: [0.0, 0.0, 1.0, 1.0], src: [0.0, 0.0, 1.0, 1.0], range: (0.0, 1.0), rgb: true, add: false };
         ui.painter().add(egui::PaintCallback { rect: stage, callback: Arc::new(CallbackFn::new(self.gpu.painter(vec![quad]))) });
         if v.frame {
-            self.paint_box(ui.painter(), stage, vol.half(), radius);
+            self.paint_box(ui.painter(), stage, vol.half(), radius, &data::sides(&series, vol.half().map(|v| v as f64 * 2.0)));
         }
         if v.axes {
             self.paint_axes(ui.painter(), stage);
         }
         if v.depth {
-            depth_bar(ui.painter(), stage, v.map, vol.half()[2] * 2.0);
+            depth_bar(ui.painter(), stage, v.map, data::depth(&series));
+        }
+        if let Some(why) = data::unscaled(&series) {
+            theme::on_image(ui.painter(), stage.left_top() + vec2(12.0, 10.0), Align2::LEFT_TOP, why, theme::BODY);
         }
         self.image_menu(&resp);
         if series.pixel_um().is_some() && self.settings.scale_bar {
@@ -532,7 +539,7 @@ impl App {
         }
     }
 
-    fn paint_box(&self, p: &egui::Painter, stage: Rect, e: [f32; 3], radius: f32) {
+    fn paint_box(&self, p: &egui::Painter, stage: Rect, e: [f32; 3], radius: f32, names: &[String; 3]) {
         let size = [stage.width(), stage.height()];
         let at = |i: usize| self.camera.project(std::array::from_fn(|a| if i >> a & 1 == 1 { e[a] } else { -e[a] }), size, radius);
         let far = (0..8).max_by(|a, b| at(*a)[2].total_cmp(&at(*b)[2])).unwrap();
@@ -547,7 +554,7 @@ impl App {
             }
         }
         // the length of each side, on the outermost edge along it
-        for a in 0..3 {
+        for (a, text) in names.iter().enumerate() {
             let edge = (0..8).filter(|i| i >> a & 1 == 0).map(|i| (at(i), at(i | 1 << a))).max_by(|p, q| {
                 let out = |s: &([f32; 3], [f32; 3])| (s.0[0] + s.1[0]).abs() * 0.3 + (s.0[1] + s.1[1]);
                 out(p).total_cmp(&out(q))
@@ -557,9 +564,8 @@ impl App {
                 continue;
             }
             let mid = vec2(u[0] + v[0], u[1] + v[1]) / 2.0;
-            let text = format!("{} {}", ["x", "y", "z"][a], crate::export::um_text(e[a] as f64 * 2.0));
             // clear of the edge, however wide the text and whichever way the edge runs
-            let half = theme::size_of(p, &text, egui::FontId::proportional(theme::SMALL)) / 2.0 + vec2(8.0, 6.0);
+            let half = theme::size_of(p, text, egui::FontId::proportional(theme::SMALL)) / 2.0 + vec2(8.0, 6.0);
             let run = vec2(v[0] - u[0], v[1] - u[1]).normalized();
             let side = vec2(run.y, -run.x);
             let side = if side.dot(mid) < 0.0 { -side } else { side };
@@ -576,7 +582,7 @@ fn scale_bar(p: &egui::Painter, corner: Pos2, um: f64, len: f32) {
     theme::on_image(p, bar.center_top() - vec2(0.0, 4.0), Align2::CENTER_BOTTOM, &crate::export::um_text(um), 13.0);
 }
 
-fn depth_bar(p: &egui::Painter, stage: Rect, map: usize, um: f32) {
+fn depth_bar(p: &egui::Painter, stage: Rect, map: usize, (deep, unit): (f64, &str)) {
     let r = Rect::from_min_size(pos2(stage.right() - 30.0, stage.top() + 24.0), vec2(12.0, 160.0f32.min(stage.height() * 0.4)));
     let t = lut::table(map, 550.0);
     let n = 40;
@@ -584,7 +590,7 @@ fn depth_bar(p: &egui::Painter, stage: Rect, map: usize, um: f32) {
         let y = r.top() + r.height() * i as f32 / n as f32;
         p.rect_filled(Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), r.height() / n as f32 + 0.5)), 0.0, theme::rgb(t[i * 255 / (n - 1)]));
     }
-    for (y, v) in [(r.top(), 0.0), (r.center().y, um / 2.0), (r.bottom(), um)] {
-        p.text(pos2(r.left() - 6.0, y), Align2::RIGHT_CENTER, format!("{} µm", fmt(v as f64)), egui::FontId::proportional(12.0), theme::TEXT);
+    for (y, v) in [(r.top(), 0.0), (r.center().y, deep / 2.0), (r.bottom(), deep)] {
+        p.text(pos2(r.left() - 6.0, y), Align2::RIGHT_CENTER, format!("{} {unit}", fmt(v)), egui::FontId::proportional(12.0), theme::TEXT);
     }
 }

@@ -61,6 +61,14 @@ impl Page {
             _ => Pixel::F32,
         }
     }
+    /// What becomes of the numbers, where 32-bit floating point does not hold them exactly.
+    fn converted(&self) -> Option<&'static str> {
+        match (self.bits, self.format) {
+            (32.., 1 | 2) => Some(crate::pictures::FROM_WHOLE),
+            (64, _) => Some(crate::pictures::FROM_DOUBLE),
+            _ => None,
+        }
+    }
     /// Samples that are channels: transparency is not one.
     fn channels(&self) -> usize {
         match (self.photometric, self.samples) {
@@ -496,15 +504,18 @@ pub fn open(path: &Path) -> Result<Lif, String> {
             dims.push(along(T, l.n[2], l.dt, "s"));
         }
         let name = if i == 0 { stem.clone() } else { format!("{stem}, {} × {} px", p.w, p.h) };
-        let mut s = Series { name: name.clone(), path: name, dims, channels, offset: 0, size: bytes.len(), ex: None, em: None, band: None, stamps: None, details: vec![], mosaic: None, starts: Some(places), blocks: None };
+        let mut s = Series { name: name.clone(), path: name, dims, channels, offset: 0, size: bytes.len(), ex: None, em: None, band: None, stamps: None, details: vec![], mosaic: None, starts: Some(places), blocks: None, less: None };
         if !s.in_bounds(bytes.len()) {
             return Err("The file ends too early; it may be cut off".into());
         }
         full_of(&mut s, &bytes);
         s.details = size_details(&s, "TIFF");
+        if let Some(n) = p.converted() {
+            s.details.push(("Numbers".into(), n.into()));
+        }
         series.push(Arc::new(s));
     }
-    Ok(Lif { path: path.into(), series, map: bytes, picture: true })
+    Ok(Lif { path: path.into(), series, map: bytes, picture: true, warnings: vec![], originals: crate::keep::Originals::new(&[path]) })
 }
 
 #[cfg(test)]

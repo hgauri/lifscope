@@ -9,6 +9,11 @@ fn is_scan(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lif")) || crate::czi::is_czi(p)
 }
 
+/// The sample is written when it is asked for, and removed when the program ends.
+pub(super) fn sample_path() -> PathBuf {
+    std::env::temp_dir().join(concat!("LifScope ", env!("CARGO_PKG_VERSION"))).join("LifScope sample.lif")
+}
+
 enum Row {
     File(usize),
     Group(String),
@@ -17,7 +22,8 @@ enum Row {
 
 impl App {
     pub(super) fn open(&mut self, paths: Vec<PathBuf>, ctx: &egui::Context) {
-        for p in &paths {
+        for p in paths.iter().filter(|_| self.settings.remember) {
+            self.forgotten.remove(p);
             self.settings.recent.retain(|r| r != p);
             self.settings.recent.insert(0, p.clone());
         }
@@ -84,13 +90,21 @@ impl App {
     }
 
     pub(super) fn open_sample(&mut self, ctx: &egui::Context) {
-        let path = std::env::temp_dir().join(concat!("LifScope ", env!("CARGO_PKG_VERSION"))).join("LifScope sample.lif");
+        let path = sample_path();
         if !path.exists()
             && let Err(e) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| crate::sample::write(&path)) {
                 return self.say(format!("The sample could not be written: {e}"), true);
             }
         self.load(vec![vec![path]]);
         ctx.request_repaint();
+    }
+
+    /// Forgets which files were opened and what was set in them. Files that are open now stay forgotten until they are opened again.
+    pub(super) fn forget(&mut self) {
+        self.settings.recent.clear();
+        self.settings.compare.forget();
+        self.kept.clear();
+        self.forgotten = self.files.iter().map(|f| f.path.clone()).collect();
     }
 
     pub(super) fn recent_menu(&mut self, ui: &mut Ui) {
@@ -121,6 +135,7 @@ impl App {
         self.selected.retain(|s| !goes(&s.file));
         self.looks.retain(|s, _| !goes(&s.file));
         self.history.retain(|s, _| !goes(&s.file));
+        self.told.retain(|s| !goes(&s.file));
         self.curves.retain(|k, _| !goes(&k.series.file));
         self.reference.take_if(|r| goes(&r.file));
         if self.selected.is_empty() {

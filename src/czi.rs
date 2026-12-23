@@ -2,6 +2,7 @@
 //! The layout follows the ZISRAW description and czifile by Christoph Gohlke, which the results are compared with.
 use crate::lif::{Bytes, Channel, Dim, LAMBDA_EM, Lif, Pixel, Series, T, X, Y, Z};
 use crate::pictures::{full_of, size_details};
+use crate::cover;
 use memmap2::Mmap;
 use rayon::prelude::*;
 use roxmltree::{Document, Node};
@@ -194,7 +195,9 @@ pub struct Blocks {
     /// The channels of the file that are the bands of a lambda scan.
     bands: Vec<usize>,
     kept: Mutex<Kept>,
-    /// What could not be read, until the window has said so.
+    /// What becomes of the numbers of every channel in the file, where they are not kept as they are.
+    numbers: Vec<Option<&'static str>>,
+    /// What could not be read so far.
     pub trouble: Mutex<Option<String>>,
 }
 
@@ -211,18 +214,18 @@ impl Blocks {
         (&self.planes[(t * self.n[1] + z) * self.n[0] + c], sample)
     }
 
-    /// The bytes of one pixel. Only the block it lies in is unpacked.
-    pub fn pixel(&self, map: &[u8], ch: usize, band: usize, z: usize, t: usize, (x, y): (usize, usize)) -> Vec<u8> {
+    /// The bytes of one pixel, and whether they were recorded. Only the block it lies in is unpacked.
+    pub fn pixel(&self, map: &[u8], ch: usize, band: usize, z: usize, t: usize, (x, y): (usize, usize)) -> (Vec<u8>, bool) {
         let (blocks, sample) = self.blocks(ch, band, z, t);
         let kind = self.kinds[ch];
         let mut out = vec![0u8; kind.bytes()];
         for b in blocks.iter().rev().filter(|b| (b.x..b.x + b.w).contains(&x) && (b.y..b.y + b.h).contains(&y)) {
             let Some((raw, mask)) = self.tell(self.read(map, b)) else { continue };
-            if paste(b, &raw, mask.as_ref(), sample, kind, Area { x, y, w: 1, h: 1 }, &mut out) {
-                break;
+            if paste(b, &raw, mask.as_ref(), sample, kind, Area { x, y, w: 1, h: 1 }, &mut out, None) {
+                return (out, true);
             }
         }
-        out
+        (out, false)
     }
 
     /// The block is the plane, byte for byte.
@@ -232,6 +235,17 @@ impl Blocks {
 
     /// One plane. What is missing or cannot be read stays 0, and `trouble` says so.
     pub fn plane<'a>(&self, map: &'a [u8], ch: usize, band: usize, z: usize, t: usize) -> Cow<'a, [u8]> {
+        self.lay(map, ch, band, z, t, None)
+    }
+
+    /// The same, and which pixels were never recorded or are damaged, unless all of them are there.
+    pub fn plane_and_marks<'a>(&self, map: &'a [u8], ch: usize, band: usize, z: usize, t: usize) -> (Cow<'a, [u8]>, Option<Vec<u8>>) {
+        let mut marks = None;
+        let px = self.lay(map, ch, band, z, t, Some(&mut marks));
+        (px, marks)
+    }
+
+    fn lay<'a>(&self, map: &'a [u8], ch: usize, band: usize, z: usize, t: usize, mut marks: Option<&mut Option<Vec<u8>>>) -> Cow<'a, [u8]> {
         let (blocks, sample) = self.blocks(ch, band, z, t);
         let (kind, (w, h)) = (self.kinds[ch], self.size);
         let bpp = kind.bytes();
@@ -241,12 +255,27 @@ impl Blocks {
                 return Cow::Borrowed(&px[b.skip * bpp..(b.skip + w * h) * bpp]);
             }
         let mut out = vec![0u8; w * h * bpp];
-        for part in blocks.chunks(64) {
+        let parts: Vec<cover::Rect> = if marks.is_some() { blocks.iter().map(|b| [b.x, b.y, b.w, b.h]).collect() } else { vec![] };
+        if let Some(m) = marks.as_deref_mut().filter(|_| !cover::full(&parts, (w, h))) {
+            *m = Some(vec![cover::GAP; w * h]);
+        }
+        for (n, part) in blocks.chunks(64).enumerate() {
             // unpacked side by side, but laid down in order: later tiles lie on top
             let ready: Vec<_> = part.par_iter().map(|b| self.read(map, b)).collect();
-            for (b, r) in part.iter().zip(ready) {
-                if let Some((raw, mask)) = self.tell(r) {
-                    paste(b, &raw, mask.as_ref(), sample, kind, Area { x: 0, y: 0, w, h }, &mut out);
+            for (i, (b, r)) in part.iter().zip(ready).enumerate() {
+                let r = self.tell(r);
+                // a block that is not all there needs marks even where the blocks leave nothing open
+                let whole = r.as_ref().is_some_and(|(raw, mask)| mask.is_none() && !matches!(raw, Raw::Own(u) if u.size.is_some_and(|s| s != b.stored)));
+                if let Some(m) = marks.as_deref_mut().filter(|m| !whole && m.is_none()) {
+                    let mut v = vec![cover::GAP; w * h];
+                    parts[..n * 64 + i].iter().for_each(|p| cover::paint(&mut v, (w, h), *p, cover::RECORDED));
+                    *m = Some(v);
+                }
+                let mark = marks.as_deref_mut().and_then(|m| m.as_deref_mut());
+                match (r, mark) {
+                    (Some((raw, mask)), mark) => drop(paste(b, &raw, mask.as_ref(), sample, kind, Area { x: 0, y: 0, w, h }, &mut out, mark)),
+                    (None, Some(m)) => cover::paint(m, (w, h), [b.x, b.y, b.w, b.h], cover::DAMAGED),
+                    (None, None) => {}
                 }
             }
         }
@@ -254,7 +283,10 @@ impl Blocks {
     }
 
     fn tell<V>(&self, r: Result<V, String>) -> Option<V> {
-        r.map_err(|e| *self.trouble.lock().unwrap() = Some(e)).ok()
+        r.map_err(|e| {
+            self.trouble.lock().unwrap().get_or_insert(e);
+        })
+        .ok()
     }
 
     fn read<'a>(&self, map: &'a [u8], b: &Block) -> Result<(Raw<'a>, Option<Mask<'a>>), String> {
@@ -400,6 +432,15 @@ fn unreadable(e: &Entry) -> Option<String> {
     Some(format!("Its images are packed as {name}, which cannot be read. Saved again from ZEN without compression or with Zstd, it can be opened"))
 }
 
+/// The viewer works with 8 and 16 bits and 32-bit floating point.
+fn converted(n: Num) -> Option<&'static str> {
+    match n {
+        Num::I32 => Some(crate::pictures::FROM_WHOLE),
+        Num::F64 => Some(crate::pictures::FROM_DOUBLE),
+        _ => None,
+    }
+}
+
 /// The part of a plane that is being put together.
 #[derive(Clone, Copy)]
 struct Area {
@@ -409,8 +450,9 @@ struct Area {
     h: usize,
 }
 
-/// Copies one colour sample of a block to its place in an area. False if the block had nothing for it.
-fn paste(b: &Block, raw: &Raw, mask: Option<&Mask>, sample: usize, kind: Pixel, area: Area, out: &mut [u8]) -> bool {
+/// Copies one colour sample of a block to its place in an area, and marks the pixels as recorded. False if the block had nothing for it.
+#[allow(clippy::too_many_arguments)]
+fn paste(b: &Block, raw: &Raw, mask: Option<&Mask>, sample: usize, kind: Pixel, area: Area, out: &mut [u8], mut marks: Option<&mut [u8]>) -> bool {
     let data = raw.data();
     let (n, size, bpp) = (b.format.samples, b.format.bytes(), kind.bytes());
     let (bgr, own) = match raw {
@@ -433,9 +475,14 @@ fn paste(b: &Block, raw: &Raw, mask: Option<&Mask>, sample: usize, kind: Pixel, 
     for y in top..end {
         let sy = if same { y } else { y * sh / b.h };
         let line = b.skip + sy * row;
-        let to = &mut out[((b.y + y - area.y) * area.w + b.x + from - area.x) * bpp..][..(to - from) * bpp];
+        let at = (b.y + y - area.y) * area.w + b.x + from - area.x;
+        let mut line_marks = marks.as_deref_mut().map(|m| &mut m[at..at + to - from]);
+        let to = &mut out[at * bpp..][..(to - from) * bpp];
         if plain && same && n == 1 && b.step.0 == 1 && mask.is_none() {
             to.copy_from_slice(&data[(line + from) * bpp..][..to.len()]);
+            if let Some(m) = line_marks {
+                m.fill(cover::RECORDED);
+            }
             any = true;
             continue;
         }
@@ -445,6 +492,9 @@ fn paste(b: &Block, raw: &Raw, mask: Option<&Mask>, sample: usize, kind: Pixel, 
                 continue;
             }
             any = true;
+            if let Some(m) = &mut line_marks {
+                m[x - from] = cover::RECORDED;
+            }
             let v = &data[((line + sx * b.step.0) * n + sample) * size..][..size];
             match b.format.num {
                 Num::I32 => o.copy_from_slice(&(i32::from_le_bytes(v.try_into().unwrap()) as f32).to_le_bytes()),
@@ -843,7 +893,7 @@ impl Source<'_> {
             let wide = |c: &usize| formats[*c].unwrap().pixel();
             let kinds: Vec<Pixel> = if spectral { vec![set.iter().map(wide).max_by_key(|k| k.bytes()).unwrap()] } else { from.iter().map(|(c, _)| wide(c)).collect() };
             let channels = self.channels(&from, &kinds, &formats, &dyes, spectral);
-            let blocks = Blocks { size, n: [nc, nz, nt], planes: planes.clone(), from, kinds, bands: if spectral { set.clone() } else { vec![] }, kept: Mutex::default(), trouble: Mutex::default() };
+            let blocks = Blocks { size, n: [nc, nz, nt], planes: planes.clone(), from, kinds, bands: if spectral { set.clone() } else { vec![] }, numbers: formats.iter().map(|f| converted(f.unwrap().num)).collect(), kept: Mutex::default(), trouble: Mutex::default() };
             let mut dims = self.dims(size, shrink, (z0, nz), (t0, nt));
             let stamps = usize::try_from(t0).ok().and_then(|t| seconds(self.stamps, t, nt, self.notes.day).or_else(|| seconds(&self.notes.offsets, t, nt, None)));
             if let (Some(v), Some(d)) = (&stamps, dims.iter_mut().find(|d| d.id == T)) {
@@ -873,6 +923,7 @@ impl Source<'_> {
                 mosaic: None,
                 starts: None,
                 blocks: Some(Arc::new(blocks)),
+                less: (shrink > 1.0).then(|| format!("reduced {shrink} times")),
             };
             self.full_scale(&mut s, &set, &dyes, spectral);
             self.describe(&mut s, &set, &dyes, spectral, shrink, missing, planes.iter().map(Vec::len).max().unwrap_or(1));
@@ -951,6 +1002,9 @@ impl Source<'_> {
         let mut d = size_details(s, "Zeiss CZI");
         if shrink > 1.0 {
             d.push(("Resolution".into(), format!("reduced {shrink} times, because the whole image is too large")));
+        }
+        if let Some(n) = set.iter().filter_map(|c| s.blocks.as_ref()?.numbers[*c]).next() {
+            d.push(("Numbers".into(), n.into()));
         }
         if tiles > 1 {
             d.push(("Mosaic".into(), format!("{tiles} tiles")));
@@ -1055,10 +1109,7 @@ pub fn open_within(path: &Path, most: f64) -> Result<Lif, String> {
     if unread {
         trouble.push("Its notes are missing or damaged, so it has no pixel size, times or channel names".into());
     }
-    if !trouble.is_empty() {
-        *series[0].blocks.as_ref().unwrap().trouble.lock().unwrap() = Some(trouble.join(". "));
-    }
-    Ok(Lif { path: path.into(), series, map: Bytes::Map(map), picture: true })
+    Ok(Lif { path: path.into(), series, map: Bytes::Map(map), picture: true, warnings: trouble, originals: crate::keep::Originals::new(&[path]) })
 }
 
 impl Source<'_> {

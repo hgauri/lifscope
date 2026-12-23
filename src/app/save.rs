@@ -1,6 +1,7 @@
 //! Saving and copying images, graphs and tables.
 use super::*;
 use crate::export::{self, Labels};
+use crate::keep;
 use std::sync::atomic::Ordering;
 
 /// Part of the window to keep once egui hands over the frame; without a path it goes to the clipboard.
@@ -17,6 +18,15 @@ pub(super) fn safe_name(s: &SeriesRef) -> String {
     name.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect()
 }
 
+/// What to say about a file that was written, given up or not possible.
+pub(super) fn outcome(name: &str, s: &Series, r: Result<(), String>) -> Result<String, String> {
+    match r {
+        Ok(()) => s.damage().map_or(Ok(format!("Saved {name}")), |d| Err(format!("Saved {name}, but part of the series is damaged and black. {d}"))),
+        Err(e) if e == "Cancelled" => Ok("Saving cancelled".into()),
+        Err(e) => Err(format!("{name} was not saved: {e}")),
+    }
+}
+
 /// The graph of the profile, for a page.
 pub(super) fn profile_figure(s: &SeriesRef, lines: &[Line], set: &Settings) -> String {
     let ions = if s.get().kind() == Kind::Lambda { &set.ions } else { &BTreeSet::new() };
@@ -29,15 +39,30 @@ pub(super) fn profile_figure(s: &SeriesRef, lines: &[Line], set: &Settings) -> S
 impl App {
     /// Suggested name: file, series and what it shows, safe for every system.
     fn suggest(&self, s: &SeriesRef, what: &str, ext: &str) -> String {
-        format!("{}{what}.{ext}", safe_name(s))
+        let name = safe_name(s);
+        let taken = s.file.path.parent().is_some_and(|dir| keep::is_original(&dir.join(format!("{name}{what}.{ext}"))));
+        format!("{name}{what}{}.{ext}", if taken { "_copy" } else { "" })
     }
 
-    pub(super) fn ask(&self, s: &SeriesRef, what: &str, kind: &str, ext: &str) -> Option<PathBuf> {
+    /// Where to save; None if that was given up or would replace an original.
+    pub(super) fn ask(&mut self, s: &SeriesRef, what: &str, kind: &str, ext: &str) -> Option<PathBuf> {
         let mut d = rfd::FileDialog::new().add_filter(kind, &[ext]).set_file_name(self.suggest(s, what, ext));
         if let Some(dir) = s.file.path.parent() {
             d = d.set_directory(dir);
         }
-        d.save_file().map(|p| if p.extension().is_some() { p } else { p.with_extension(ext) })
+        let chosen = d.save_file()?;
+        let p = if chosen.extension().is_some() { chosen.clone() } else { chosen.with_extension(ext) };
+        let name = files::name_of(&p);
+        if keep::is_original(&p) {
+            self.say(format!("{name} is an original that is open, and originals are never changed. Save under another name."), true);
+            return None;
+        }
+        // the dialog asked about the name without its ending
+        if p != chosen && p.exists() {
+            self.say(format!("{name} exists already. To replace it, choose it in the dialog; otherwise give another name."), true);
+            return None;
+        }
+        Some(p)
     }
 
     /// The image area as it is on screen.
@@ -60,7 +85,7 @@ impl App {
             (false, false) => profile::peak_table(&self.lines, sep),
         };
         if copy {
-            ctx.copy_text(text);
+            ctx.copy_text(profile::for_paste(&text));
             self.say(if curves { "Curves copied" } else { "Results copied" }, false);
         } else {
             self.save_text(&s, &format!("{}{}", self.topic(), if curves { "_curves" } else { "_results" }), text);
@@ -70,15 +95,17 @@ impl App {
     pub(super) fn done(&mut self, path: &std::path::Path, r: Result<(), String>) {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         match r {
-            Ok(()) => self.say(format!("Saved {name}"), false),
+            Ok(()) => match self.current().and_then(|s| s.get().damage()) {
+                Some(d) => self.say(format!("Saved {name}, but part of the series is damaged. {d}"), true),
+                None => self.say(format!("Saved {name}"), false),
+            },
             Err(e) => self.say(format!("{name} was not saved: {e}"), true),
         }
     }
 
     fn save_text(&mut self, s: &SeriesRef, what: &str, text: String) {
         if let Some(p) = self.ask(s, what, "Table", "csv") {
-            // the mark at the start lets Excel read µ and R² correctly
-            let r = std::fs::write(&p, format!("\u{feff}{text}")).map_err(|e| e.to_string());
+            let r = keep::write_table(&p, &text);
             self.done(&p, r);
         }
     }
@@ -181,7 +208,7 @@ impl App {
                 !cancel.load(Ordering::Relaxed)
             });
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let _ = tx.send(News::Saved(r.map(|()| format!("Saved {name}")).map_err(|e| if e == "Cancelled" { "Saving cancelled".into() } else { format!("{name} was not saved: {e}") })));
+            let _ = tx.send(News::Saved(outcome(&name, s.get(), r)));
             ctx.request_repaint();
         });
     }

@@ -33,7 +33,7 @@ pub(super) struct Sheet {
 
 impl Sheet {
     pub fn text(&self, sep: char) -> String {
-        let q = |s: &str| if sep == ',' { profile::quote(s) } else { s.replace(['\t', '\n'], " ") };
+        let q = |s: &str| if sep == ',' { profile::quote(s) } else { s.replace(['\t', '\n', '\r'], " ") };
         let line = |v: Vec<String>| v.join(&sep.to_string()) + "\n";
         let rows = self.rows.iter().filter(|r| r.on != Some(false)).map(|r| {
             line(r.cells.iter().map(|c| match c {
@@ -277,7 +277,7 @@ fn band(p: &egui::Painter, l: &Line, px: &dyn Fn(f64) -> f32, py: &dyn Fn(f64) -
 /// A curve without the peak search and fits of the profile.
 pub(super) fn line(label: impl Into<String>, color: [u8; 3], x: Vec<f64>, y: Vec<f64>) -> Line {
     let nan = f64::NAN;
-    Line { label: label.into(), color, x, y, sd: vec![], peak: crate::math::Peak { pos: nan, height: nan, fwhm: nan, centroid: nan }, fit: None, derived: false }
+    Line { label: label.into(), color, x, y, sd: vec![], peak: crate::math::Peak { pos: nan, height: nan, fwhm: nan, centroid: nan }, fit: None, derived: false, note: String::new() }
 }
 
 pub(super) fn labels(x: impl Into<String>, y: impl Into<String>) -> Labels {

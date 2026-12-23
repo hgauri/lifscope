@@ -1,33 +1,69 @@
 name: CI
 
-# Tests and the Windows program (kept as a download).
+# Tests, and the Windows program packed as it is released. A version tag also prepares a draft release,
+# which nobody sees until it is published by hand.
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: rust-${{ hashFiles('Cargo.lock') }}
+          persist-credentials: false
+      - name: The tag is the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - name: Notices are up to date
+        run: cargo fetch --locked && python tools/notices.py --check
       - name: Tests
         run: cargo test --locked
+      - name: Lints
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Build
         run: cargo build --release --locked
-      - uses: actions/upload-artifact@v4
+      - name: The program starts and measures the sample
+        run: ./target/release/lifscope.exe --check
+      - name: Pack
+        run: python tools/pack.py target/release/lifscope.exe dist && cat dist/*.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lifscope-windows
-          path: target/release/lifscope.exe
+          path: dist/
+          if-no-files-found: error
+
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Draft a release with the tested files
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name lifscope-windows --dir dist
+          (cd dist && sha256sum --check ./*.sha256)
+          { echo "SHA-256 of the download:"; echo; echo '```'; cat dist/*.sha256; echo '```'; echo; echo "What has changed: see CHANGELOG.md."; } > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --title "LifScope ${GITHUB_REF_NAME#v}" --notes-file notes.md

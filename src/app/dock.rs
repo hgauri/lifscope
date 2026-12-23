@@ -72,7 +72,7 @@ impl App {
         let rows: Vec<Row> = rows
             .map(|r| Row {
                 color: Some(self.lines.iter().find(|l| l.label == r[0]).map_or(theme::TEXT, |l| theme::rgb(l.color))),
-                cells: r.iter().enumerate().map(|(i, c)| if matches!(i, 0 | 5) { Cell::from(*c) } else { Cell::Num(c.parse().unwrap_or(f64::NAN)) }).collect(),
+                cells: r.iter().enumerate().map(|(i, c)| if matches!(i, 0 | 5 | 10) { Cell::from(*c) } else { Cell::Num(c.parse().unwrap_or(f64::NAN)) }).collect(),
                 on: None,
             })
             .collect();

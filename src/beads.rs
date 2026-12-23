@@ -1,5 +1,6 @@
 //! Round particles: finding them by their outlines (a gradient Hough transform), following them through time,
 //! and measuring them where they are. A pixel (column, row) has its centre at (column + 0.5, row + 0.5).
+use crate::cover;
 use crate::data::SeriesRef;
 use crate::lif::Pixel;
 use rayon::prelude::*;
@@ -22,6 +23,19 @@ pub fn image(s: &SeriesRef, ch: usize, k: usize, t: usize) -> Image {
         Pixel::F32 => raw.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).map(|v| if v.is_finite() { v } else { 0.0 }).collect(),
     };
     Image { w, h, v }
+}
+
+/// One plane for measuring: NaN where nothing was recorded, infinite where the file is damaged.
+fn measurable(s: &SeriesRef, ch: usize, k: usize, t: usize) -> Image {
+    let mut a = image(s, ch, k, t);
+    if let Some(m) = s.get().plane_and_marks(&s.file.map, ch, k, t).1 {
+        a.v.iter_mut().zip(m).for_each(|(v, m)| match m {
+            cover::GAP => *v = f32::NAN,
+            cover::DAMAGED => *v = f32::INFINITY,
+            _ => {}
+        });
+    }
+    a
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -543,13 +557,16 @@ pub fn disc(a: &Image, [x, y, r]: [f64; 3]) -> (f64, f64) {
         for px in ((x - r).floor().max(0.0) as usize)..((x + r).ceil().max(0.0) as usize + 1).min(a.w) {
             if (px as f64 + 0.5 - x).powi(2) + (py as f64 + 0.5 - y).powi(2) <= r * r {
                 let v = a.v[py * a.w + px] as f64;
+                if v.is_nan() {
+                    continue;
+                }
                 n += 1.0;
                 s += v;
                 s2 += v * v;
             }
         }
     }
-    if n == 0.0 {
+    if n == 0.0 || s.is_infinite() {
         return (f64::NAN, f64::NAN);
     }
     let mean = s / n;
@@ -563,13 +580,14 @@ pub fn rings(a: &Image, (x, y): (f64, f64), far: f64, n: usize) -> Vec<f64> {
         for px in ((x - far).floor().max(0.0) as usize)..((x + far).ceil().max(0.0) as usize + 1).min(a.w) {
             let d = (px as f64 + 0.5 - x).hypot(py as f64 + 0.5 - y);
             let k = (d / far * n as f64) as usize;
-            if k < n {
-                sum[k] += a.v[py * a.w + px] as f64;
+            let v = a.v[py * a.w + px] as f64;
+            if k < n && !v.is_nan() {
+                sum[k] += v;
                 count[k] += 1.0;
             }
         }
     }
-    sum.iter().zip(&count).map(|(s, c)| if *c > 0.0 { s / c } else { f64::NAN }).collect()
+    sum.iter().zip(&count).map(|(s, c)| if *c > 0.0 && s.is_finite() { s / c } else { f64::NAN }).collect()
 }
 
 /// What was measured in every bead and plane of one channel.
@@ -598,7 +616,7 @@ pub fn measure(s: &SeriesRef, b: &Beads, ch: usize, share: f64) -> Measured {
     let planes: Vec<Vec<(f64, f64)>> = (0..s.get().planes())
         .into_par_iter()
         .map(|k| {
-            let a = image(s, ch, k, b.t);
+            let a = measurable(s, ch, k, b.t);
             (0..b.found.len()).map(|i| b.at(i, k).map_or((f64::NAN, f64::NAN), |[x, y, r]| disc(&a, [x, y, r * share]))).collect()
         })
         .collect();
@@ -611,7 +629,7 @@ pub fn radial(s: &SeriesRef, b: &Beads, ch: usize, how: Rings) -> Vec<Vec<Vec<f6
     let planes: Vec<Vec<Vec<f64>>> = (0..s.get().planes())
         .into_par_iter()
         .map(|k| {
-            let a = image(s, ch, k, b.t);
+            let a = measurable(s, ch, k, b.t);
             (0..b.found.len()).map(|i| b.at(i, k).map_or(vec![f64::NAN; how.n], |[x, y, r]| rings(&a, (x, y), how.far * r, how.n))).collect()
         })
         .collect();

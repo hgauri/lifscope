@@ -20,6 +20,15 @@ pub(super) struct CompareSettings {
     xs: BTreeMap<String, String>,
 }
 
+impl CompareSettings {
+    /// Drops the names of series.
+    pub fn forget(&mut self) {
+        self.line = None;
+        self.groups.clear();
+        self.xs.clear();
+    }
+}
+
 /// What the comparison has on show.
 #[derive(Default)]
 pub(super) struct Compared {
@@ -215,18 +224,19 @@ impl App {
     pub(super) fn save_comparison(&mut self) {
         let Some(s) = self.current() else { return };
         let Some(p) = self.ask(&s, "_comparison", "Table", "csv") else { return };
-        let write = |p: &std::path::Path, t: &Sheet| std::fs::write(p, format!("\u{feff}{}", t.text(','))).map_err(|e| e.to_string());
+        let write = |p: &std::path::Path, t: &Sheet| crate::keep::write_table(p, &t.text(','));
         let mut r = write(&p, &self.shown.sheet);
         if self.settings.compare.group {
             // the images behind the groups, next to it
             let stem = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-            r = r.and_then(|()| write(&p.with_file_name(format!("{stem}_images.csv")), &self.compared.single));
+            r = r.and_then(|()| write(&super::batch::unused(p.parent().unwrap_or(std::path::Path::new("")), &format!("{stem}_images"), "csv"), &self.compared.single));
         }
         self.done(&p, r);
     }
 }
 
 impl App {
+    #[cfg(any(debug_assertions, feature = "script"))]
     /// Scripted check: points, grouped, placed by value, line at.
     pub(super) fn demo_chart(&mut self, n: &[f32]) {
         let o = &mut self.settings.compare;

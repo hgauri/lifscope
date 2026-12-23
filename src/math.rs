@@ -32,6 +32,9 @@ pub fn interp(at: f64, xs: &[f64], ys: &[f64]) -> Option<f64> {
         return Some(ys[n - 1]);
     }
     let (a, b) = (i - 1, i);
+    if at == xs[a] {
+        return Some(ys[a]); // whatever its neighbour is, even without a value
+    }
     Some(ys[a] + (ys[b] - ys[a]) * (at - xs[a]) / (xs[b] - xs[a]))
 }
 
