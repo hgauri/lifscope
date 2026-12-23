@@ -1,0 +1,30 @@
+//! LifScope: Leica .lif lambda scans, z-stacks and time series.
+#![allow(clippy::type_complexity)]
+pub mod app;
+pub mod data;
+mod demo;
+pub mod export;
+pub mod gpu;
+pub mod lif;
+pub mod lut;
+pub mod math;
+pub mod profile;
+pub mod sample;
+mod theme;
+
+/// The window icon: the bands of a lambda scan, tall where the light is.
+pub fn icon() -> eframe::egui::IconData {
+    let n = 64usize;
+    let mut rgba = vec![0u8; n * n * 4];
+    for y in 0..n {
+        for x in 0..n {
+            let band = x / 8;
+            let height = [14, 30, 50, 36, 22, 44, 58, 26][band];
+            let c = if x % 8 < 7 && n - y <= height { math::wl_rgb(440.0 + 28.0 * band as f64) } else { [0.0; 3] };
+            let at = (y * n + x) * 4;
+            (0..3).for_each(|i| rgba[at + i] = (c[i] * 255.0) as u8);
+            rgba[at + 3] = if c == [0.0; 3] { 0 } else { 255 };
+        }
+    }
+    eframe::egui::IconData { rgba, width: n as u32, height: n as u32 }
+}

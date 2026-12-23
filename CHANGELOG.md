@@ -1,0 +1,42 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.61.0] - 2026-12-22
+### Changed
+- **The program is now called LifScope** (it was Lambda Scan Viewer): `LifScope.exe`, window title, sample file and scripted checks (`LIFSCOPE_DEMO`). Settings and the window layout carry over at the first start.
+- **Each kind of series has its own mark**, different in shape and colour: a spectrum in the scanned colours, stacked sheets for a z-stack, a clock for a time series and a picture for a single image. They stand in the explorer, in its filter and beside the name of the open series.
+- New README with pictures of the built-in sample.
+### Added
+- MIT License.
+
+## [0.60.0] - 2026-12-22
+### Changed
+- **A new interface.** Menu bar, icon toolbar, explorer with metadata, properties in sections that fold away, a dock below the image and a status bar. Docks can be resized and closed, and the window opens as it was left. The rules behind it are in [DESIGN.md](DESIGN.md).
+- **Position below the image**: first, previous, play, next, last, slider, number, wavelength, depth or time, speed and repeat; a second row for time points. A projection has two handles there.
+- **Values under the pointer are in the status bar**, for the image (px, µm and the count of every channel) and for the graph, where the box that covered the curves is gone.
+- **The legend no longer drops curves**: it has units, takes two lines when it needs them and names the rest on hover. Fits have a shade of their curve's colour, and spreads (±SD) no longer hide the curves.
+- Region colours in the list and on the image always agree.
+- Text is in Segoe UI on Windows.
+### Added
+- **A histogram for every channel**, from all recorded pixels of the image shown, with handles for the display range, Min and Max to type, Auto and full range. It says how many pixels are at the detector's maximum and how many are brighter than the display range.
+- **Show one channel alone**, and go back to the ones that were on.
+- **Results as a table** that sorts, with units; it is the exported table.
+- **Undo and redo** for regions, right-click menus on the image and the graph, actual size (one image pixel to one screen pixel), full screen, copying the metadata, a list of messages and one of all shortcuts (F1).
+- **3D**: axes that show the orientation, and settings grouped into rendering, camera, clipping and overlays.
+
+## [0.59.1] - 2026-12-22
+### Fixed
+- **Time series use the recorded frame times** when the file stores one per channel. Before, frames were spaced evenly, which was up to 1.1 s off at the end of a series.
+- **Transmitted light starts switched off** in time series too, so it no longer washes out the fluorescence.
+- **Dye-separated images** name their channels Dye 1, Dye 2 instead of the detectors.
+- **Scans with one or a few bands** show their point on the graph and whole pictures above it.
+### Changed
+- Less memory: up to 128 MB of full-size images are kept ready instead of 256 MB.
+
+## [0.59.0] - 2026-12-22
+### Added
+- **First version in Rust**, as one program file. It opens `.lif` files, shows lambda scans, z-stacks and time series in one window, measures regions, fits peaks and exponentials, compares series, turns z-stacks in 3D and saves PNG, SVG, CSV and ImageJ TIFF.
+- **Scripted checks**: the program can go through every series of the opened files and save its picture and curves.
+
+Earlier versions were a separate Python program and are not part of this repository.

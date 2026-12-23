@@ -1,0 +1,34 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use eframe::egui;
+use std::path::PathBuf;
+
+fn main() -> eframe::Result {
+    keep_old_settings();
+    let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(concat!("LifScope ", env!("CARGO_PKG_VERSION")))
+            .with_inner_size([1500.0, 920.0])
+            .with_min_inner_size([820.0, 480.0])
+            .with_icon(lifscope::icon())
+            .with_drag_and_drop(true),
+        ..Default::default()
+    };
+    let run = eframe::run_native("LifScope", options, Box::new(|cc| Ok(Box::new(lifscope::app::App::new(cc, paths)?))));
+    if let Err(e) = &run {
+        rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("LifScope").set_description(format!("The window could not be opened: {e}")).show();
+    }
+    run
+}
+
+/// Before 0.61 the program had another name, and its settings a folder of that name.
+fn keep_old_settings() {
+    if let (Some(old), Some(new)) = (eframe::storage_dir("Lambda Scan Viewer"), eframe::storage_dir("LifScope"))
+        && !new.join("app.ron").exists()
+        && old.join("app.ron").exists()
+        && std::fs::create_dir_all(&new).is_ok()
+    {
+        // without them the program starts with its defaults
+        let _ = std::fs::copy(old.join("app.ron"), new.join("app.ron"));
+    }
+}
