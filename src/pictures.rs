@@ -119,7 +119,7 @@ fn photo(path: &Path) -> Result<Lif, String> {
         .collect();
     let dim = |id, n: usize, inc| Dim { id, n, origin: 0.0, length: (n - 1) as f64, unit: String::new(), inc };
     let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let mut s = Series { name: name.clone(), path: name, dims: vec![dim(X, w, bpp), dim(Y, h, bpp * w)], channels, offset: 0, size: data.len(), ex: None, em: None, stamps: None, details: vec![], mosaic: None, starts: None };
+    let mut s = Series { name: name.clone(), path: name, dims: vec![dim(X, w, bpp), dim(Y, h, bpp * w)], channels, offset: 0, size: data.len(), ex: None, em: None, band: None, stamps: None, details: vec![], mosaic: None, starts: None };
     s.details = size_details(&s, if format == Some(image::ImageFormat::Jpeg) { "JPEG" } else { "PNG" });
     if color.channel_count() == 4 || color.channel_count() == 2 {
         s.details.push(("Transparency".into(), "left out".into()));

@@ -305,6 +305,17 @@ pub fn segments<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, 
     }
 }
 
+/// A choice between a few words, for what a panel shows.
+pub fn words<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) {
+    ui.spacing_mut().item_spacing.x = 2.0;
+    for (v, name) in options {
+        if ui.add(egui::Button::new(*name).selected(*value == *v).frame(true).fill(if *value == *v { SELECTED } else { Color32::TRANSPARENT }).min_size(vec2(0.0, CONTROL))).clicked() {
+            *value = *v;
+        }
+    }
+    ui.spacing_mut().item_spacing.x = 6.0;
+}
+
 /// Tabs of a dock: the open one is underlined and lighter.
 pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, String)]) {
     for (v, name) in options {
@@ -373,6 +384,9 @@ pub enum Icon {
     Expand,
     Scaling,
     Cuboid,
+    Unmix,
+    Film,
+    Bars,
 }
 
 impl Icon {
@@ -418,6 +432,9 @@ impl Icon {
             Icon::Reset => '\u{e148}',
             Icon::Expand => '\u{e21a}',
             Icon::Scaling => '\u{e2ec}',
+            Icon::Unmix => '\u{e440}',
+            Icon::Film => '\u{e0d0}',
+            Icon::Bars => '\u{e2a3}',
             Icon::Cuboid => '\u{e524}',
         }
     }

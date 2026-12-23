@@ -102,6 +102,13 @@ impl App {
             out.push(Quad { tex: id, lut: self.gpu.lut(c.lut, mid), layer: 0, dst, src, range, rgb, add: false });
             return;
         }
+        if self.view == View::Unmixed {
+            if let Some(t) = &self.mixer.tex {
+                let tex = t.id;
+                out.push(Quad { tex, lut: self.gpu.lut(0, 550.0), layer: 0, dst, src, range: (0.0, 1.0), rgb: true, add: false });
+            }
+            return;
+        }
         let nm = if series.kind() == Kind::Lambda { series.axis_values()[tile.k] } else { 550.0 };
         let mut first = true;
         for (ch, c) in look.channels.iter().enumerate() {
@@ -177,11 +184,16 @@ impl App {
         let all = self.view == View::All;
         for t in &tiles {
             let p = ui.painter().with_clip_rect(t.area.intersect(stage));
+            let at = if self.view == View::Band { look.band.0 } else { t.k };
+            self.paint_beads(&p, s, at, &|v| place.screen(t.area, v), place.scale, all);
             self.paint_regions(&p, &look, self.colours_by_curve(s), t.area, place, all);
+            if !all {
+                self.paint_unmixed(&p, t.area, &|v| place.screen(t.area, v));
+            }
             let text = match (self.view, t.ch) {
                 (View::All, Some(c)) => channel_name(&series, c),
                 (View::All, None) if series.planes() == 1 => "Overlay".into(),
-                (View::Band, _) => String::new(),
+                (View::Band | View::Unmixed, _) => String::new(),
                 _ => Self::plane_name(&series, &xs, t.k),
             };
             if !text.is_empty() && (!all || t.area.width() > 44.0) {
@@ -255,7 +267,7 @@ impl App {
             text += &format!("  ({}, {} µm)", fmt(x as f64 * px), fmt(y as f64 * px));
         }
         text += "    ";
-        if series.mosaic.is_none() && self.view != View::Band {
+        if series.mosaic.is_none() && !matches!(self.view, View::Band | View::Unmixed) {
             let look = &self.looks[s];
             for (c, _) in look.channels.iter().enumerate().filter(|(i, c)| t.ch.map_or(c.on, |t| t == *i)) {
                 let one = Roi { shape: Shape::Rect, x0: x as i32, y0: y as i32, x1: x as i32 + 1, y1: y as i32 + 1 };
@@ -351,7 +363,14 @@ impl App {
         }
         if resp.clicked()
             && let Some((p, i)) = resp.interact_pointer_pos().and_then(|p| Some((p, under(p)?))) {
-                look.picked = inside(look, place.image(tiles[i].area, p)).map(|r| r.0);
+                let at = place.image(tiles[i].area, p);
+                look.picked = inside(look, at).map(|r| r.0);
+                if self.settings.layout.tab == Tab::Unmixing && at.x >= 0.0 && at.y >= 0.0 {
+                    self.mixer.pixel = Some(((at.x as usize).min(size.0 - 1), (at.y as usize).min(size.1 - 1)));
+                }
+                if let Some(b) = self.beads.get_mut(s) {
+                    b.picked = if look.picked.is_none() { b.under(tiles[i].k, at) } else { None };
+                }
                 if self.view == View::All && tiles[i].ch.is_none() {
                     look.k = tiles[i].k;
                     look.chosen = true;

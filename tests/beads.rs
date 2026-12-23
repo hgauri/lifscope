@@ -30,9 +30,11 @@ fn follows_like_the_python_program(name: &str, ch: usize) {
     let (s, r) = (sample(name), &reference()[name]);
     let t0 = r["t0"].as_u64().unwrap() as usize;
     let mut found = beads::detect(&beads::image(&s, ch, t0, 0), &Search::default());
-    beads::reading_order(&mut found);
     let want = r["found"].as_array().unwrap();
     assert_eq!(found.len(), want.len());
+    // in the order of the Python program, which counts by height alone
+    let by = |w: &Value, c: &beads::Circle| (c.x - w[0].as_f64().unwrap()).hypot(c.y - w[1].as_f64().unwrap());
+    found = want.iter().map(|w| *found.iter().min_by(|a, b| by(w, a).total_cmp(&by(w, b))).unwrap()).collect();
     for (i, (c, w)) in found.iter().zip(want).enumerate() {
         for (j, v) in [c.x, c.y, c.r].into_iter().enumerate() {
             near(v, &w[j], 0.51, &format!("bead {i}, value {j}"));
@@ -105,4 +107,12 @@ fn a_sphere_fills_as_calculated() {
         let mean = c[t].iter().zip(&x).map(|(c, x)| c * x * x).sum::<f64>() / weight;
         assert!((mean - diffusion::uptake(0.004 * t as f64)).abs() < 0.02, "{mean}");
     }
+}
+
+#[test]
+fn beads_are_numbered_row_by_row() {
+    let c = |x: f64, y: f64| beads::Circle { x, y, r: 10.0, score: 1.0 };
+    let mut v = vec![c(50.0, 9.0), c(20.0, 12.0), c(80.0, 11.0), c(22.0, 33.0), c(52.0, 30.0)];
+    beads::reading_order(&mut v);
+    assert_eq!(v.iter().map(|c| c.x).collect::<Vec<_>>(), [20.0, 50.0, 80.0, 22.0, 52.0]);
 }

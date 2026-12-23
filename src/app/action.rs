@@ -43,6 +43,19 @@ pub(crate) enum Action {
     FullScreen,
     ResetLayout,
     ShowTab(Tab),
+    FindBeads,
+    FollowBeads,
+    ClearBeads,
+    RefCurves,
+    RefPixel,
+    RefFiles,
+    RefBrightest,
+    RefFind,
+    RefRefine,
+    RefCount,
+    RefClear,
+    Unmix,
+    SaveMaps,
     Shortcuts,
     About,
 }
@@ -145,12 +158,28 @@ impl Action {
             Last => "Last image",
             Left => "Explorer",
             Right => "Properties",
-            Bottom => "Profile and results",
+            Bottom => "Graphs and results",
             FullScreen => "Full screen, image only",
             ResetLayout => "Reset layout",
             ShowTab(Tab::Profile) => "Profile",
             ShowTab(Tab::Results) => "Results table",
+            ShowTab(Tab::Beads) => "Beads",
+            ShowTab(Tab::Unmixing) => "Unmixing",
             ShowTab(Tab::Messages) => "Messages",
+            FindBeads => "Find beads",
+            FollowBeads => "Follow through time",
+            ClearBeads => "Remove beads",
+            RefCurves => "Add the curves of the profile",
+            RefPixel => "Add the pixel clicked",
+            RefFiles => "Add from a table (CSV)…",
+            RefBrightest => "Add the selected series",
+            RefFind => "Find pure spectra in the scan",
+            RefRefine => "Refine the references on the scan",
+            RefCount => "How many are there?",
+            RefClear => "Remove all references",
+            Unmix => "Unmix",
+            SaveMaps => "Save maps as TIFF…",
+            Show(View::Unmixed) => "Unmixed",
             Shortcuts => "Keyboard and mouse",
             About => "About LifScope",
         }
@@ -197,7 +226,18 @@ impl App {
             CloseAll | Left | Right | Bottom | ShowTab(_) | Find => !self.files.is_empty(),
             SaveView | CopyView | Fit | ScaleBar | FullScreen => s.is_some(),
             SaveStack => s.is_some() && self.saving.is_none(),
+            SaveGraph | SaveGraphSvg | SaveCurves | CopyCurves if self.analysis() => !self.shown.lines.is_empty(),
+            SaveResults | CopyResults if self.analysis() => !self.shown.sheet.rows.is_empty(),
             SaveGraph | SaveGraphSvg | SaveCurves | CopyCurves | SaveResults | CopyResults => !self.lines.is_empty() && self.view != View::Volume,
+            FindBeads => s.is_some() && self.saving.is_none(),
+            FollowBeads => s.is_some_and(|s| s.get().kind() == Kind::Time && self.beads.contains_key(&s)) && self.saving.is_none(),
+            RefCurves | RefBrightest | RefFind | RefRefine | RefCount => self.is_lambda() && self.saving.is_none(),
+            RefPixel => self.is_lambda() && self.mixer.pixel.is_some() && self.saving.is_none(),
+            RefFiles => self.is_lambda(),
+            RefClear => !self.mixer.refs.is_empty(),
+            Unmix => self.is_lambda() && !self.mixer.refs.is_empty() && self.saving.is_none(),
+            SaveMaps => self.mixer.outcome.is_some(),
+            ClearBeads => s.is_some_and(|s| self.beads.contains_key(&s)),
             Undo => s.as_ref().and_then(|s| self.history.get(s)).is_some_and(|h| !h.undo.is_empty()),
             Redo => s.as_ref().and_then(|s| self.history.get(s)).is_some_and(|h| !h.redo.is_empty()),
             RemoveRegion => look.is_some_and(|l| l.picked.is_some()),
@@ -205,7 +245,7 @@ impl App {
             Show(v) => s.is_some_and(|s| self.view_fits(v, s.get().kind(), s.get())),
             ZoomIn | ZoomOut => s.is_some(),
             ActualSize | Use(_) => s.is_some() && self.view != View::Volume,
-            AutoRange | FullRange => s.is_some() && self.view != View::Band,
+            AutoRange | FullRange => s.is_some() && !matches!(self.view, View::Band | View::Unmixed),
             Play | Step(_) | First | Last => s.is_some_and(|s| s.get().planes() * s.get().times() > 1),
             _ => true,
         }
@@ -303,6 +343,19 @@ impl App {
                 self.settings.layout.tab = t;
                 self.settings.layout.bottom = true;
             }
+            FindBeads => self.find_beads(ctx),
+            FollowBeads => self.follow_beads(ctx),
+            RefCurves => self.references_from_curves(),
+            RefPixel => self.reference_from_pixel(),
+            RefFiles => self.references_from_files(),
+            RefBrightest => self.references_brightest(ctx),
+            RefFind => self.find_spectra(ctx, false),
+            RefRefine => self.find_spectra(ctx, true),
+            RefCount => self.count_spectra(ctx),
+            RefClear => self.drop_references(),
+            Unmix => self.unmix(ctx),
+            SaveMaps => self.save_maps(),
+            ClearBeads => drop(self.beads.remove(&s.unwrap())),
             Shortcuts => self.dialog = Some(Dialog::Shortcuts),
             About => self.dialog = Some(Dialog::About),
         }
@@ -333,6 +386,9 @@ impl App {
                 self.run(FullScreen, ctx);
             } else if let Some(s) = self.current() {
                 self.look(&s).picked = None;
+                if let Some(b) = self.beads.get_mut(&s) {
+                    b.picked = None;
+                }
             }
         }
     }
@@ -341,6 +397,14 @@ impl App {
         let ctx = ui.ctx().clone();
         let on = matches!(a, Show(_) | ScaleBar | Use(_) | Left | Right | Bottom | FullScreen) && self.is_on(a);
         if ui.add_enabled_ui(self.can(a), |ui| theme::menu_item(ui, on, a.label(), &a.keys(&ctx))).inner {
+            self.run(a, &ctx);
+        }
+    }
+
+    /// The action as a button with its name.
+    pub(super) fn word(&mut self, ui: &mut Ui, a: Action) {
+        let ctx = ui.ctx().clone();
+        if ui.add_enabled(self.can(a), egui::Button::new(a.label()).min_size(egui::vec2(0.0, theme::CONTROL))).clicked() {
             self.run(a, &ctx);
         }
     }

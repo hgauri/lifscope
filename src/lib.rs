@@ -15,6 +15,7 @@ pub mod profile;
 pub mod sample;
 mod theme;
 pub mod tiff;
+pub mod unmix;
 
 /// The window icon: the bands of a lambda scan, tall where the light is.
 pub fn icon() -> eframe::egui::IconData {

@@ -96,6 +96,8 @@ pub struct Series {
     pub size: usize,
     pub ex: Option<String>,
     pub em: Option<String>,
+    /// Width of the detection band in nm of an emission lambda scan: the image at w holds the light from w to w + this.
+    pub band: Option<f64>,
     pub stamps: Option<Vec<f64>>,
     pub details: Vec<(String, String)>,
     /// Stitched layout of a tile scan: top-left pixel of every tile, then the whole (height, width).
@@ -444,6 +446,7 @@ fn parse_series(el: Node, blocks: &HashMap<String, (usize, usize)>) -> Option<Se
         size,
         ex: excitation(data),
         em: emission(data),
+        band: data.descendants().find(|n| n.has_tag_name("LambdaEmission") && n.attribute("ValidLambdaDetectionDefinition") == Some("1")).and_then(|n| num(n, "LambdaDetectionBandWidth")).filter(|w| *w > 0.0),
         stamps: stamps(img).and_then(|v| per_frame(v, frames)),
         details: vec![],
         mosaic,

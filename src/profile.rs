@@ -155,7 +155,7 @@ pub fn compare(a: &Line, b: &Line, how: Compare) -> Option<Line> {
     Some(Line { label: format!("{} {sign} {}", a.label, b.label), color: [235, 235, 235], x: a.x.clone(), y, sd: vec![], peak, fit: None, derived: true })
 }
 
-fn quote(s: &str) -> String {
+pub(crate) fn quote(s: &str) -> String {
     if s.contains([',', '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.into() }
 }
 

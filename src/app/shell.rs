@@ -34,7 +34,7 @@ impl App {
                     items(self, ui, &[&[AutoRange, FullRange]]);
                     self.channel_menu(ui);
                 });
-                ui.menu_button("Analyze", |ui| items(self, ui, &[&[Use(Tool::Rect), Use(Tool::Ellipse), Use(Tool::Hand)], &[ShowTab(Tab::Profile), ShowTab(Tab::Results)], &[ClearRegions]]));
+                ui.menu_button("Analyze", |ui| items(self, ui, &[&[Use(Tool::Rect), Use(Tool::Ellipse), Use(Tool::Hand)], &[ShowTab(Tab::Profile), ShowTab(Tab::Results), ShowTab(Tab::Beads)], &[FindBeads, FollowBeads, ClearBeads], &[ShowTab(Tab::Unmixing), Unmix], &[ClearRegions]]));
                 let volume = self.can(Show(View::Volume));
                 ui.add_enabled_ui(volume, |ui| ui.menu_button("3D", |ui| self.volume_menu(ui)));
                 ui.menu_button("Window", |ui| items(self, ui, &[&[Left, Right, Bottom], &[ShowTab(Tab::Messages)], &[FullScreen, ResetLayout]]));
@@ -143,7 +143,7 @@ impl App {
                     ui.with_layout(Flow::left_to_right(Align::Center), |ui| {
                         if let Some(p) = self.saving {
                             ui.add(egui::ProgressBar::new(p).desired_width(140.0).desired_height(12.0).fill(theme::ACCENT));
-                            ui.label(small(format!("Exporting {:.0} %", p * 100.0)));
+                            ui.label(small(format!("{} {:.0} %", self.job, p * 100.0)));
                             if ui.small_button("Cancel").clicked() {
                                 self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                             }

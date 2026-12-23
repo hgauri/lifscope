@@ -496,7 +496,7 @@ pub fn open(path: &Path) -> Result<Lif, String> {
             dims.push(along(T, l.n[2], l.dt, "s"));
         }
         let name = if i == 0 { stem.clone() } else { format!("{stem}, {} × {} px", p.w, p.h) };
-        let mut s = Series { name: name.clone(), path: name, dims, channels, offset: 0, size: bytes.len(), ex: None, em: None, stamps: None, details: vec![], mosaic: None, starts: Some(places) };
+        let mut s = Series { name: name.clone(), path: name, dims, channels, offset: 0, size: bytes.len(), ex: None, em: None, band: None, stamps: None, details: vec![], mosaic: None, starts: Some(places) };
         if !s.in_bounds(bytes.len()) {
             return Err("The file ends too early; it may be cut off".into());
         }

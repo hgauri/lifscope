@@ -409,9 +409,21 @@ pub fn detect(a: &Image, how: &Search) -> Vec<Circle> {
 }
 
 /// Numbered from the top left, row by row.
-pub fn reading_order(v: &mut [Circle]) {
-    let high = median(v.iter().map(|c| c.r).collect()) * 1.6;
-    v.sort_by(|a, b| ((a.y / high).floor(), a.x).partial_cmp(&((b.y / high).floor(), b.x)).unwrap());
+pub fn reading_order(v: &mut Vec<Circle>) {
+    v.sort_by(|a, b| a.y.total_cmp(&b.y));
+    let r = median(v.iter().map(|c| c.r).collect());
+    let mut rows: Vec<Vec<Circle>> = vec![];
+    for c in v.drain(..) {
+        match rows.last_mut() {
+            // still level with the middle of the row
+            Some(row) if c.y - row.iter().map(|c| c.y).sum::<f64>() / row.len() as f64 <= r => row.push(c),
+            _ => rows.push(vec![c]),
+        }
+    }
+    for mut row in rows {
+        row.sort_by(|a, b| a.x.total_cmp(&b.x));
+        v.append(&mut row);
+    }
 }
 
 /// Where a particle is in every frame: x, y, r, or nothing where it could not be followed.

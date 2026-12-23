@@ -32,6 +32,11 @@ impl App {
                 });
             }
             section(ui, "Regions", true, |ui| self.regions(ui, s));
+            let found = self.beads.get(s).map_or(String::new(), |b| format!("{} found", b.beads.found.len()));
+            theme::section_with(ui, "Beads", &found, false, |ui| {
+                gap(ui);
+                self.bead_settings(ui, s);
+            });
             section(ui, "Profile", true, |ui| {
                 gap(ui);
                 self.curve_settings(ui, s);
@@ -57,6 +62,9 @@ impl App {
         let band = self.view == View::Band;
         if band && self.looks[s].combine == Combine::Colour {
             return theme::hint(ui, "Every wavelength in its own colour, scaled to the brightest pixels.");
+        }
+        if self.view == View::Unmixed {
+            return theme::hint(ui, "Amounts of the references, each scaled to its own brightest pixels. Choose what is shown in the Unmixing tab.");
         }
         let series = s.get().clone();
         let xs = series.axis_values();

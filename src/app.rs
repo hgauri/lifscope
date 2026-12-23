@@ -1,5 +1,7 @@
 //! The window: files on the left, the image with its profile below in the middle, settings on the right.
 mod action;
+mod beads;
+mod chart;
 mod dock;
 mod files;
 mod graph;
@@ -8,6 +10,7 @@ mod save;
 mod shell;
 mod side;
 mod stage;
+mod unmixing;
 
 use crate::data::{self, BandImage, BandKey, Combine, Curve, CurveKey, Hist, Plane, PlaneKey, Roi, SeriesRef, Shape, Volume, VolumeKey, Worker};
 use crate::gpu::{Camera, Gpu, Tex, VolumeTex, unit};
@@ -31,6 +34,8 @@ pub enum View {
     All,
     Band,
     Volume,
+    /// The amounts of the references after unmixing.
+    Unmixed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -45,6 +50,8 @@ pub enum Tool {
 pub enum Tab {
     Profile,
     Results,
+    Beads,
+    Unmixing,
     Messages,
 }
 
@@ -180,6 +187,8 @@ struct Settings {
     fps: f32,
     repeat: bool,
     volume: VolumeSettings,
+    beads: beads::BeadSettings,
+    mix: unmixing::MixSettings,
     layout: Layout,
 }
 
@@ -214,6 +223,8 @@ impl Default for Settings {
             fps: 10.0,
             repeat: true,
             volume: VolumeSettings::default(),
+            beads: Default::default(),
+            mix: Default::default(),
             layout: Layout::default(),
         }
     }
@@ -225,6 +236,8 @@ enum News {
     Folder(PathBuf, Vec<PathBuf>, usize),
     Saved(Result<String, String>),
     Progress(f32),
+    Beads(SeriesRef, Result<crate::beads::Beads, String>),
+    Mixed((SeriesRef, usize, usize, Arc<crate::unmix::Scan>), Result<unmixing::Mixed, String>),
 }
 
 enum Drag {
@@ -273,6 +286,16 @@ pub struct App {
     volume: Option<(VolumeKey, VolumeTex)>,
     volume_worker: Worker<VolumeKey, Volume>,
     camera: Camera,
+    beads: HashMap<SeriesRef, beads::Set>,
+    bead_values: HashMap<beads::Key, Arc<beads::Value>>,
+    bead_worker: Worker<beads::Key, beads::Value>,
+    bead_wanted: Vec<beads::Key>,
+    bead_sort: Option<(usize, bool)>,
+    mixer: unmixing::Mixer,
+    mix_sort: Option<(usize, bool)>,
+    fit_sort: Option<(usize, bool)>,
+    /// What the open analysis shows.
+    shown: chart::Shown,
     clip: (f32, f32),
     spin: bool,
     moved: Option<Instant>,
@@ -280,7 +303,9 @@ pub struct App {
     lines_made_from: u64,
     arrivals: u64,
     news: (Sender<News>, Receiver<News>),
+    /// The long job under way: how far it is, and what it is called.
     saving: Option<f32>,
+    job: &'static str,
     cancel: Arc<std::sync::atomic::AtomicBool>,
     /// Everything said so far, and the error to be read now.
     log: Vec<Message>,
@@ -338,7 +363,7 @@ impl App {
             band: None,
             band_worker: Worker::new(1, wake.clone(), data::band),
             volume: None,
-            volume_worker: Worker::new(1, wake, data::volume),
+            volume_worker: Worker::new(1, wake.clone(), data::volume),
             camera: Camera::default(),
             clip: (0.0, 1.0),
             spin: false,
@@ -348,6 +373,16 @@ impl App {
             arrivals: 0,
             news: channel(),
             saving: None,
+            job: "",
+            beads: HashMap::new(),
+            bead_values: HashMap::new(),
+            bead_worker: Worker::new(1, wake.clone(), beads::make),
+            bead_wanted: vec![],
+            bead_sort: None,
+            mixer: Default::default(),
+            mix_sort: None,
+            fit_sort: None,
+            shown: Default::default(),
             cancel: Default::default(),
             log: vec![],
             alert: None,
@@ -370,6 +405,12 @@ impl App {
 
     fn look(&mut self, s: &SeriesRef) -> &mut Look {
         self.looks.entry(s.clone()).or_insert_with(|| Look::new(s.get()))
+    }
+
+    /// Announces a long job; its progress and a way to stop it show in the status bar.
+    fn begin(&mut self, name: &'static str) {
+        self.cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+        (self.saving, self.job) = (Some(0.0), name);
     }
 
     fn say(&mut self, text: impl Into<String>, error: bool) {
@@ -467,7 +508,9 @@ impl App {
                     }
                     self.load(crate::pictures::groups(found));
                 }
-                News::Progress(p) => self.saving = Some(p),
+                News::Progress(p) => self.saving = self.saving.and(Some(p)),
+                News::Beads(s, r) => self.beads_arrived(s, r),
+                News::Mixed(l, r) => self.mixed_arrived(l, r),
                 News::Saved(r) => {
                     self.saving = None;
                     match r {
@@ -477,6 +520,8 @@ impl App {
                 }
             }
         }
+        self.exchange_beads();
+        self.exchange_unmixed();
         for (k, v) in self.curve_worker.take() {
             self.curves.insert(k, Arc::new(v));
             self.arrivals += 1;
@@ -812,6 +857,7 @@ impl App {
             View::All => s.planes() * s.channels.len() > 1,
             View::Band => s.planes() > 1,
             View::Volume => kind == Kind::Stack,
+            View::Unmixed => kind == Kind::Lambda && self.mixer.outcome.is_some(),
         }
     }
 }
@@ -860,9 +906,9 @@ impl eframe::App for App {
             if layout.right {
                 egui::SidePanel::right("properties").default_width((wide.x * 0.2).clamp(252.0, 300.0)).width_range(250.0..=460.0).frame(theme::dock()).show(ctx, |ui| self.side_panel(ui, s));
             }
-            if layout.bottom && (self.view != View::Volume || layout.tab != Tab::Profile) {
+            if layout.bottom && (self.view != View::Volume || !matches!(layout.tab, Tab::Profile)) {
                 // bars need less room than a graph
-                let (id, high) = if s.get().kind() == Kind::Image { ("bars", 150.0) } else { ("profile", (wide.y * 0.28).clamp(196.0, 360.0)) };
+                let (id, high) = if s.get().kind() == Kind::Image && layout.tab != Tab::Beads { ("bars", 150.0) } else { ("profile", (wide.y * 0.28).clamp(196.0, 360.0)) };
                 egui::TopBottomPanel::bottom(id).resizable(true).default_height(high).height_range(110.0..=wide.y * 0.65).frame(theme::dock()).show(ctx, |ui| self.bottom_dock(ui, s));
             }
         }
@@ -934,7 +980,7 @@ impl App {
                 let all: Vec<SeriesRef> = self.files.iter().flat_map(|f| (0..f.series.len()).map(|idx| SeriesRef { file: f.clone(), idx })).collect();
                 self.select(all[n[0] as usize].clone(), word == "add");
             }
-            "view" => self.view = [View::Plane, View::All, View::Band, View::Volume][n[0] as usize],
+            "view" => self.view = [View::Plane, View::All, View::Band, View::Volume, View::Unmixed][n[0] as usize],
             "region" => {
                 let shape = if n.len() > 4 { Shape::Ellipse } else { Shape::Rect };
                 let l = self.look(&s.unwrap());
@@ -952,7 +998,7 @@ impl App {
             "size" => ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(n[0], n[1]))),
             "zoom" => self.zoom = n[0],
             "act" => {
-                let all = action::KEYS.iter().map(|k| k.0).chain([Action::FullRange, Action::ResetLayout, Action::ShowTab(Tab::Results), Action::ShowTab(Tab::Messages), Action::ShowTab(Tab::Profile), Action::About, Action::ClearRegions, Action::ScaleBar, Action::Sample]);
+                let all = action::KEYS.iter().map(|k| k.0).chain([Action::FullRange, Action::ResetLayout, Action::ShowTab(Tab::Results), Action::ShowTab(Tab::Messages), Action::ShowTab(Tab::Beads), Action::ShowTab(Tab::Unmixing), Action::RefCurves, Action::RefBrightest, Action::RefFind, Action::RefRefine, Action::RefCount, Action::RefClear, Action::RefPixel, Action::Unmix, Action::FindBeads, Action::FollowBeads, Action::ClearBeads, Action::ShowTab(Tab::Profile), Action::About, Action::ClearRegions, Action::ScaleBar, Action::Sample]);
                 let a = all.into_iter().find(|a| a.label() == rest).unwrap_or_else(|| panic!("unknown action {rest}"));
                 self.run(a, ctx);
             }
@@ -961,6 +1007,13 @@ impl App {
             "compare" => self.settings.options.compare = [Compare::None, Compare::Difference, Compare::Ratio][n[0] as usize],
             "sd" => self.settings.options.sd = n[0] > 0.0,
             "ion" => drop(self.settings.ions.insert(n[0] as usize)),
+            "beads" => {
+                use beads::Part::*;
+                self.settings.beads.part = [Table, Intensity, Radial, Diffusion][n[0] as usize];
+                self.beads.get_mut(&s.unwrap()).unwrap().picked = (n.len() > 1).then(|| n[1] as usize - 1);
+            }
+            "pixel" => self.mixer.pixel = Some((n[0] as usize, n[1] as usize)),
+            "spectra" => self.references_from_file(rest.as_ref()),
             "volume" => (self.settings.volume.mode, self.settings.volume.depth) = (n[0] as i32, n[1] > 0.0),
             "tiff" => {
                 let s = s.unwrap();

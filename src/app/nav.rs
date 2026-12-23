@@ -27,6 +27,9 @@ impl App {
                 if kind == Kind::Stack {
                     options.push((View::Volume, Icon::Cuboid, "3D", tip("The stack as a volume", 4), true));
                 }
+                if self.mixer.outcome.is_some() && self.view_fits(View::Unmixed, kind, &series) {
+                    options.push((View::Unmixed, Icon::Unmix, "Unmixed", "The amounts of the references".into(), true));
+                }
                 let mut view = self.view;
                 theme::segments(ui, &mut view, &options);
                 if view != self.view {
@@ -49,14 +52,14 @@ impl App {
         let series = s.get().clone();
         let (n, times) = (series.planes(), series.times());
         let volume = self.view == View::Volume;
-        let rows = usize::from(n > 1 && !volume) + usize::from(times > 1);
+        let rows = usize::from(n > 1 && !volume && self.view != View::Unmixed) + usize::from(times > 1);
         if rows == 0 {
             return;
         }
         egui::TopBottomPanel::bottom("navigation").exact_height(4.0 + 28.0 * rows as f32).frame(theme::bar(theme::HEADER)).show_inside(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
             ui.add_space(2.0);
-            if n > 1 && !volume {
+            if n > 1 && !volume && self.view != View::Unmixed {
                 if self.view == View::Band { self.range_row(ui, s) } else { self.plane_row(ui, s, n) }
             }
             if times > 1 {
