@@ -2,6 +2,30 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.1.0] - 2026-12-23
+What an audit of 1.0.0 found. **Some numbers change:** means of regions that hold gaps between tiles, see below.
+### Changed
+- **Pixels that were never recorded no longer count** in means, SDs, profiles, unmixing and bead measurements. Before, gaps between the tiles of a scan counted as zeros and pulled values down. Regions without gaps give the same values as before.
+- **Damaged parts of a file leave values empty**, with a note in the graph and in CSV files, where they were measured as black before. The status bar says when an image is partly damaged.
+- **3D views and axes show lengths only where the file states them.** Without a plane spacing the view says "Not to scale", where it showed µm before.
+- MP4 movies use the ffmpeg found in the PATH or the one you choose, never one that lies beside the program. The export window shows which.
+- In CSV files, text that a spreadsheet would run as a formula has an apostrophe in front. Numbers are untouched.
+- The scripted checks (`LIFSCOPE_DEMO`) are no longer in released programs.
+- The program is no longer in the repository. Its ZIP file comes with each release, with a SHA-256 to compare.
+### Added
+- **LifScope refuses to save over a recording that is open**, whatever the format, and suggests another name. Files are written whole or not at all: an export that fails leaves an older file as it was.
+- **Series that a cut-off file has lost are named**, instead of missing without a word.
+- **What was reduced or converted is said everywhere it matters**: in the status bar, the metadata and the exported files, for images shown from a reduced copy and for 32-bit integers and 64-bit floating point numbers.
+- *File > Clear history*, and *Remember files and regions* to keep nothing.
+- *Help > Licenses*, and `THIRD_PARTY_NOTICES.txt` with every part made by others.
+- An icon and version details for Windows; `--check` tests the program without a window.
+- [VALIDATION.md](VALIDATION.md), [SECURITY.md](SECURITY.md) and [CITATION.cff](CITATION.cff).
+### Fixed
+- One missing or damaged image no longer spoils the rest of a curve or its fit.
+- Errors at the end of a GIF movie are reported.
+- Letters missing from the font of saved figures, such as in Greek or accented names.
+- The sample is removed from the temporary folder on exit.
+
 ## [1.0.0] - 2026-12-23
 ### Added
 - **Opens Zeiss `.czi` files**: z-stacks, time series, channels, tile scans, colour images and well plates, with one series for every position, named after its well. Pixel size, plane spacing, frame times, channel names and colours, dyes, lasers and exposures come from the file, and nothing is made up where it says nothing.

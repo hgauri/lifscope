@@ -7,6 +7,8 @@ use eframe::egui::{Align, Layout as Flow, RichText, Ui, vec2};
 /// Every resizable part, so that the layout can be put back.
 pub(super) const PANELS: [&str; 5] = ["explorer", "metadata", "properties", "profile", "bars"];
 
+const NOTICES: &str = include_str!("../../THIRD_PARTY_NOTICES.txt");
+
 impl App {
     pub(super) fn menus(&mut self, ctx: &egui::Context) {
         use Action::*;
@@ -26,7 +28,9 @@ impl App {
                     self.recent_menu(ui);
                     items(self, ui, &[&[Sample, CloseAll], &[SaveView, SaveStack, ExportMovie, ExportMany], &[SaveGraph, SaveGraphSvg, SaveCurves, SaveResults]]);
                     theme::menu_switch(ui, &mut self.settings.dark_figure, "Dark background in saved graphs");
-                    items(self, ui, &[&[], &[Quit]]);
+                    ui.separator();
+                    theme::menu_switch(ui, &mut self.settings.remember, "Remember files and regions");
+                    items(self, ui, &[&[ClearHistory], &[Quit]]);
                 });
                 ui.menu_button("Edit", |ui| items(self, ui, &[&[Undo, Redo], &[CopyView, CopyCurves, CopyResults], &[RemoveRegion, ClearRegions], &[Find]]));
                 ui.menu_button("View", |ui| items(self, ui, &[&[Show(View::Plane), Show(View::All), Show(View::Band), Show(View::Volume)], &[ZoomIn, ZoomOut, Fit, ActualSize], &[First, Step(-1), Step(1), Last, Play], &[ScaleBar, FullScreen]]));
@@ -38,7 +42,7 @@ impl App {
                 let volume = self.can(Show(View::Volume));
                 ui.add_enabled_ui(volume, |ui| ui.menu_button("3D", |ui| self.volume_menu(ui)));
                 ui.menu_button("Window", |ui| items(self, ui, &[&[Left, Right, Bottom], &[ShowTab(Tab::Messages)], &[FullScreen, ResetLayout]]));
-                ui.menu_button("Help", |ui| items(self, ui, &[&[Shortcuts, About]]));
+                ui.menu_button("Help", |ui| items(self, ui, &[&[Shortcuts, Licenses, About]]));
             });
         });
     }
@@ -124,6 +128,12 @@ impl App {
                         let series = s.get();
                         let (w, h) = series.size_px();
                         let c = &series.channels[0];
+                        // what must not be missed stands first
+                        for t in [series.damage().map(|_| "Damaged, partly black".to_string()), series.less.as_ref().map(|l| format!("Shown {l}"))].into_iter().flatten() {
+                            ui.label(RichText::new(t).small().color(theme::WARNING));
+                            ui.label(RichText::new(Icon::TriangleAlert.glyph()).font(theme::icon_font(14.0)).color(theme::WARNING));
+                            theme::gap(ui);
+                        }
                         let mut facts = vec![self.percent(ui.ctx())];
                         if let Some(px) = series.pixel_um() {
                             let z = series.dim(crate::lif::Z).and_then(|d| d.step_um());
@@ -199,6 +209,17 @@ impl App {
             };
             match d {
                 Dialog::Export => return self.export_dialog(ui),
+                Dialog::Licenses => {
+                    ui.set_width(720.0f32.min(ctx.content_rect().width() - 60.0));
+                    title(ui, "Licenses of what LifScope is made with");
+                    let lines: Vec<&str> = NOTICES.lines().collect();
+                    let high = ui.text_style_height(&egui::TextStyle::Small);
+                    egui::ScrollArea::vertical().max_height(ctx.content_rect().height() - 180.0).auto_shrink(false).show_rows(ui, high, lines.len(), |ui, range| {
+                        for l in &lines[range] {
+                            ui.add(egui::Label::new(RichText::new(*l).small()).truncate());
+                        }
+                    });
+                }
                 Dialog::About => {
                     ui.set_width(380.0);
                     title(ui, concat!("LifScope ", env!("CARGO_PKG_VERSION")));
@@ -206,7 +227,7 @@ impl App {
                     ui.add_space(4.0);
                     theme::hint(ui, "Files are only read. Contrast, colours and zoom change the display, never the recorded counts: curves, tables and TIFF exports use the counts as recorded.");
                     ui.add_space(4.0);
-                    theme::hint(ui, "Icons: Lucide (ISC). Font: IBM Plex Sans (OFL). Colour maps: matplotlib.");
+                    theme::hint(ui, "Icons: Lucide (ISC). Font: IBM Plex Sans (OFL). Colour maps: matplotlib. Help > Licenses has all of them.");
                 }
                 Dialog::Shortcuts => {
                     ui.set_width(820.0f32.min(ctx.content_rect().width() - 60.0));

@@ -195,7 +195,10 @@ impl App {
         self.saving = None;
         self.mixer.scan = Some(scan);
         match r {
-            Err(e) => self.say(e, true),
+            Err(e) => {
+                let stopped = e.contains("ancelled");
+                self.say(e, !stopped)
+            }
             Ok(Mixed::Note(t)) => self.mixer.note = t,
             Ok(Mixed::Found(v)) => v.into_iter().for_each(|(n, x, y)| self.add_reference(n, x, y)),
             Ok(Mixed::Done(o)) => {

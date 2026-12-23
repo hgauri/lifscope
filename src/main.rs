@@ -3,6 +3,13 @@ use eframe::egui;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result {
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--check") {
+        let r = lifscope::check();
+        if let Err(e) = &r {
+            eprintln!("{e}");
+        }
+        std::process::exit(i32::from(r.is_err()));
+    }
     let settings = std::env::var_os("LIFSCOPE_SETTINGS").map(PathBuf::from);
     if settings.is_none() {
         keep_old_settings();

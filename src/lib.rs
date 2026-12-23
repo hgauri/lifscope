@@ -4,12 +4,15 @@
 pub mod app;
 pub mod beads;
 pub mod compare;
+pub mod cover;
 pub mod czi;
 pub mod data;
+#[cfg(any(debug_assertions, feature = "script"))]
 mod demo;
 pub mod diffusion;
 pub mod export;
 pub mod gpu;
+pub mod keep;
 pub mod lif;
 pub mod lut;
 pub mod math;
@@ -20,6 +23,28 @@ pub mod sample;
 mod theme;
 pub mod tiff;
 pub mod unmix;
+
+/// Writes the sample, opens it, measures it and draws the graph, without a window: `lifscope --check` does this to show that
+/// a build starts and works on this computer.
+pub fn check() -> Result<(), String> {
+    let p = std::env::temp_dir().join(format!("lifscope-check-{}.lif", std::process::id()));
+    sample::write(&p).map_err(|e| e.to_string())?;
+    let work = || {
+        let file = std::sync::Arc::new(lif::Lif::open(&p)?);
+        let s = data::SeriesRef { file, idx: 0 };
+        let c = data::curve(&data::CurveKey { series: s.clone(), ch: 0, t: 0, roi: None });
+        let x = s.get().axis_values();
+        let line = profile::build(profile::Raw { label: s.get().name.clone(), color: [200; 3], x: &x, mean: &c.mean, sd: &c.sd, base: None }, &Default::default(), x[0]);
+        let peak = line.peak.pos;
+        let svg = export::figure_svg(&[line], &Default::default(), false, false, (120.0, 80.0));
+        export::raster(&svg, 200)?;
+        // the brighter of the two dyes made up for the sample
+        if (400.0..600.0).contains(&peak) { Ok(()) } else { Err(format!("The peak of the sample is at {peak} nm")) }
+    };
+    let r = work();
+    let _ = std::fs::remove_file(&p);
+    r
+}
 
 /// The window icon: the bands of a lambda scan, tall where the light is.
 pub fn icon() -> eframe::egui::IconData {

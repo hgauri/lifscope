@@ -11,17 +11,30 @@ pub struct Scan {
     pub h: usize,
     pub xs: Vec<f64>,
     pub planes: Vec<Vec<f32>>,
+    /// Pixels that some image does not hold, because they were never recorded or are damaged. Empty if there are none.
+    pub lost: Vec<bool>,
 }
 
 pub fn scan(s: &SeriesRef, ch: usize, t: usize) -> Scan {
     let (w, h) = s.get().size_px();
     let planes = (0..s.get().planes()).into_par_iter().map(|k| crate::beads::image(s, ch, k, t).v).collect();
-    Scan { w, h, xs: s.get().axis_values(), planes }
+    let mut lost = vec![];
+    for k in 0..s.get().planes() {
+        if let Some(m) = s.get().plane_and_marks(&s.file.map, ch, k, t).1 {
+            lost.resize(w * h, false);
+            lost.iter_mut().zip(m).for_each(|(l, m)| *l |= m != crate::cover::RECORDED);
+        }
+    }
+    Scan { w, h, xs: s.get().axis_values(), planes, lost }
 }
 
 impl Scan {
     pub fn pixels(&self) -> usize {
         self.w * self.h
+    }
+
+    fn whole(&self, p: usize) -> bool {
+        !self.lost.get(p).is_some_and(|l| *l)
     }
 
     pub fn total(&self) -> Vec<f64> {
@@ -186,6 +199,7 @@ pub fn mask(s: &Scan, skip: &Skip) -> Vec<bool> {
         .into_par_iter()
         .map(|p| {
             total[p] >= least
+                && s.whole(p)
                 && skip.full.is_none_or(|f| s.planes.iter().all(|q| (q[p] as f64) < f))
                 && skip.roi.is_none_or(|r| r.contains((p % s.w) as f32 + 0.5, (p / s.w) as f32 + 0.5))
         })
@@ -270,7 +284,7 @@ pub fn brightest(s: &Scan, percent: f64) -> (Vec<f64>, usize) {
     let at = (sorted.len() - 1) as f64 * (1.0 - percent.clamp(0.1, 100.0) / 100.0);
     let (i, f) = (at as usize, at.fract());
     let least = sorted[i] + (sorted[(i + 1).min(sorted.len() - 1)] - sorted[i]) * f;
-    let ids: Vec<usize> = (0..total.len()).filter(|p| total[*p] >= least).collect();
+    let ids: Vec<usize> = (0..total.len()).filter(|p| total[*p] >= least && s.whole(*p)).collect();
     (s.planes.par_iter().map(|q| ids.iter().map(|p| q[*p] as f64).sum::<f64>() / ids.len() as f64).collect(), ids.len())
 }
 

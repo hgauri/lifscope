@@ -1,4 +1,6 @@
 //! Leica .lif files: the XML header, the series it lists, and planes read straight from the memory-mapped file.
+use crate::cover;
+use crate::keep::Originals;
 use memmap2::Mmap;
 use roxmltree::{Document, Node};
 use std::borrow::Cow;
@@ -106,6 +108,8 @@ pub struct Series {
     pub starts: Option<Vec<usize>>,
     /// The blocks the planes of a .czi file are made of.
     pub blocks: Option<Arc<crate::czi::Blocks>>,
+    /// Why less is shown than was recorded, in a few words.
+    pub less: Option<String>,
 }
 
 impl Series {
@@ -225,6 +229,35 @@ impl Series {
         Cow::Owned(out)
     }
 
+    /// One image, and which of its pixels were never recorded or are damaged (`cover`), unless all of them are there.
+    pub fn plane_and_marks<'a>(&self, map: &'a [u8], ch: usize, k: usize, t: usize) -> (Cow<'a, [u8]>, Option<Vec<u8>>) {
+        if let Some(b) = &self.blocks {
+            let (z, t) = self.depth_and_time(k, t);
+            return b.plane_and_marks(map, ch, k, z, t);
+        }
+        let marks = self.mosaic.as_ref().and_then(|(places, (h, w))| {
+            let (tw, th) = self.tile_size();
+            let parts: Vec<cover::Rect> = places.iter().map(|(r, c)| [*c, *r, tw, th]).collect();
+            (!cover::full(&parts, (*w, *h))).then(|| {
+                let mut m = vec![cover::GAP; w * h];
+                parts.iter().for_each(|p| cover::paint(&mut m, (*w, *h), *p, cover::RECORDED));
+                m
+            })
+        });
+        (self.plane(map, ch, k, t), marks)
+    }
+
+    /// What could not be read of this series so far.
+    pub fn damage(&self) -> Option<String> {
+        self.blocks.as_ref()?.trouble.lock().unwrap().clone()
+    }
+
+    /// Whether the file holds this pixel (always said to be so for the mosaics of .lif files).
+    pub fn recorded(&self, map: &[u8], ch: usize, k: usize, t: usize, at: (usize, usize)) -> bool {
+        let (z, t) = self.depth_and_time(k, t);
+        self.blocks.as_ref().is_none_or(|b| b.pixel(map, ch, k, z, t, at).1)
+    }
+
     fn depth_and_time(&self, k: usize, t: usize) -> (usize, usize) {
         let at = |id, i: usize| i.min(self.dim(id).map_or(1, |d| d.n) - 1);
         match self.kind() {
@@ -238,7 +271,7 @@ impl Series {
     pub fn one<'a>(&self, map: &'a [u8], ch: usize, k: usize, t: usize, (x, y): (usize, usize)) -> Option<Cow<'a, [u8]>> {
         if let Some(b) = &self.blocks {
             let (z, t) = self.depth_and_time(k, t);
-            return Some(Cow::Owned(b.pixel(map, ch, k, z, t, (x, y))));
+            return Some(Cow::Owned(b.pixel(map, ch, k, z, t, (x, y)).0));
         }
         if self.mosaic.is_some() {
             return None;
@@ -335,6 +368,10 @@ pub struct Lif {
     pub map: Bytes,
     /// A PNG, JPEG, TIFF or .czi file rather than a .lif.
     pub picture: bool,
+    /// What the file should hold but does not, to be said when it opens.
+    pub warnings: Vec<String>,
+    /// Keeps exports from being saved over it.
+    pub originals: Originals,
 }
 
 struct Reader<'a>(&'a [u8], usize);
@@ -377,30 +414,34 @@ impl Lif {
         let doc = Document::parse(xml).map_err(|e| format!("Damaged .lif header: {e}"))?;
         let v2 = num::<i32>(doc.root_element(), "Version").unwrap_or(2) >= 2;
         let mut blocks = HashMap::new();
-        while r.1 + 8 <= map.len() {
+        // the head of a memory block: its name and size
+        let head = |r: &mut Reader| -> Result<(String, usize), String> {
             if r.i32()? != 0x70 {
-                break; // trailing bytes: the blocks before them are still good
+                return Err("trailing bytes".into());
             }
             r.i32()?;
             r.take(1)?;
             let size = if v2 { r.i64()? } else { r.i32()? as i64 };
             r.take(1)?;
-            let id = r.text()?;
-            let size = usize::try_from(size).map_err(|_| "Damaged .lif memory block")?;
+            Ok((r.text()?, usize::try_from(size).map_err(|_| "Damaged .lif memory block")?))
+        };
+        // what cannot be read ends the list: the blocks before it are still good
+        while let Ok((id, size)) = head(&mut r) {
             blocks.insert(id, (r.1, size));
             match r.1.checked_add(size) {
                 Some(next) if next <= map.len() => r.1 = next,
                 _ => break, // a copy that was cut off: series before this one still open
             }
         }
-        let series = doc
-            .descendants()
-            .filter(|n| n.has_tag_name("Element"))
-            .filter_map(|el| parse_series(el, &blocks))
-            .filter(|s| s.in_bounds(map.len()))
-            .map(Arc::new)
-            .collect();
-        Ok(Lif { path: path.into(), series, map: Bytes::Map(map), picture: false })
+        let (mut series, mut lost) = (vec![], vec![]);
+        for el in doc.descendants().filter(|n| n.has_tag_name("Element") && lists_images(*n)) {
+            match parse_series(el, &blocks).filter(|s| s.in_bounds(map.len())) {
+                Some(s) => series.push(Arc::new(s)),
+                None => lost.push(el.attribute("Name").unwrap_or("without a name").to_string()),
+            }
+        }
+        let warnings = if lost.is_empty() { vec![] } else { vec![missing(&lost, series.len())] };
+        Ok(Lif { path: path.into(), series, map: Bytes::Map(map), picture: false, warnings, originals: Originals::new(&[path]) })
     }
 
     pub fn file_name(&self) -> String {
@@ -414,6 +455,17 @@ fn num<N: std::str::FromStr>(n: Node, key: &str) -> Option<N> {
 
 fn child<'a, 'i>(n: Node<'a, 'i>, tag: &str) -> Option<Node<'a, 'i>> {
     n.children().find(|c| c.has_tag_name(tag))
+}
+
+/// Whether the header says that images were recorded for this element.
+fn lists_images(el: Node) -> bool {
+    child(el, "Data").and_then(|d| child(d, "Image")).is_some() && child(el, "Memory").and_then(|m| num::<u64>(m, "Size")).is_some_and(|n| n > 0)
+}
+
+fn missing(lost: &[String], there: usize) -> String {
+    let more = lost.len().saturating_sub(5);
+    let names = lost[..lost.len() - more].join(", ") + &if more > 0 { format!(" and {more} more") } else { String::new() };
+    format!("{} of the {} series the file lists cannot be read, because it is cut off or damaged: {names}", lost.len(), lost.len() + there)
 }
 
 fn parse_series(el: Node, blocks: &HashMap<String, (usize, usize)>) -> Option<Series> {
@@ -490,8 +542,15 @@ fn parse_series(el: Node, blocks: &HashMap<String, (usize, usize)>) -> Option<Se
         mosaic,
         starts: None,
         blocks: None,
+        less: None,
     };
+    if let Some(m) = s.dim(MOSAIC).filter(|m| m.n > 1 && s.mosaic.is_none()) {
+        s.less = Some(format!("only the first of {} tiles", m.n));
+    }
     s.details = details(el, &s, &active);
+    if let Some(l) = &s.less {
+        s.details.push(("Shown".into(), format!("{l}, because the tiles could not be put together or make more than 400 megapixels")));
+    }
     Some(s)
 }
 

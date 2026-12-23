@@ -41,9 +41,15 @@ fn replicates_match_python() {
     std::fs::remove_file(p).unwrap();
 }
 
+/// Files on their way to a path.
+fn unfinished(p: &std::path::Path) -> usize {
+    let stem = p.file_stem().unwrap().to_string_lossy().into_owned() + ".";
+    std::fs::read_dir(p.parent().unwrap()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(&stem) && n.contains(".part.")).count()
+}
+
 /// Frames of odd size, each brighter than the one before.
 fn write(p: &std::path::Path, f: Format) {
-    let mut m = Movie::new(p, f, (33, 21), 5.0).unwrap();
+    let mut m = Movie::new(p, f, (33, 21), 5.0, None).unwrap();
     for i in 0..4u8 {
         m.add([60 * i, 60 * i, 60 * i, 255].repeat(33 * 21)).unwrap();
     }
@@ -76,7 +82,7 @@ fn gif_and_avi_hold_every_frame() {
         assert_eq!(j.dimensions(), (33, 21));
         assert!(j.get_pixel(10, 10).0[0].abs_diff(60 * i as u8) < 3);
     }
-    assert!(!p.with_extension("part.avi").exists());
+    assert_eq!(unfinished(&avi), 0);
     std::fs::remove_file(gif).unwrap();
     std::fs::remove_file(avi).unwrap();
 }
@@ -84,9 +90,9 @@ fn gif_and_avi_hold_every_frame() {
 #[test]
 fn an_unfinished_movie_leaves_nothing_behind() {
     let p = std::env::temp_dir().join(format!("lifscope-stopped-{}.avi", std::process::id()));
-    let mut m = Movie::new(&p, Format::Avi, (8, 8), 5.0).unwrap();
+    let mut m = Movie::new(&p, Format::Avi, (8, 8), 5.0, None).unwrap();
     m.add(vec![255; 8 * 8 * 4]).unwrap();
-    assert!(p.with_extension("part.avi").exists());
+    assert_eq!(unfinished(&p), 1);
     drop(m);
-    assert!(!p.exists() && !p.with_extension("part.avi").exists());
+    assert!(!p.exists() && unfinished(&p) == 0);
 }

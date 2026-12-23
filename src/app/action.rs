@@ -58,7 +58,9 @@ pub(crate) enum Action {
     RefClear,
     Unmix,
     SaveMaps,
+    ClearHistory,
     Shortcuts,
+    Licenses,
     About,
 }
 
@@ -186,6 +188,8 @@ impl Action {
             SaveMaps => "Save maps as TIFF…",
             Show(View::Unmixed) => "Unmixed",
             Shortcuts => "Keyboard and mouse",
+            ClearHistory => "Clear history",
+            Licenses => "Licenses",
             About => "About LifScope",
         }
     }
@@ -366,6 +370,11 @@ impl App {
             SaveMaps => self.save_maps(),
             ClearBeads => drop(self.beads.remove(&s.unwrap())),
             Shortcuts => self.dialog = Some(Dialog::Shortcuts),
+            ClearHistory => {
+                self.forget();
+                self.say("The lists of recent files, regions and names are cleared", false);
+            }
+            Licenses => self.dialog = Some(Dialog::Licenses),
             About => self.dialog = Some(Dialog::About),
         }
     }

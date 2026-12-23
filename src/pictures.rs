@@ -1,9 +1,14 @@
 //! Image files other than .lif: PNG, JPEG and TIFF. Each becomes a file with one series, so everything else works on it as usual.
 use crate::lif::{Bytes, Channel, Dim, Lif, Pixel, Series, T, X, Y, Z, natural_key};
+use crate::keep::Originals;
 use image::{ColorType, DynamicImage, ImageDecoder};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// What is said of numbers that 32-bit floating point does not hold exactly.
+pub const FROM_WHOLE: &str = "whole numbers of 32 bits or more, converted to 32-bit floating point (exact up to 16 777 216)";
+pub const FROM_DOUBLE: &str = "64-bit floating point, converted to 32-bit (about 7 digits)";
 
 pub const ENDINGS: [&str; 5] = ["tif", "tiff", "png", "jpg", "jpeg"];
 
@@ -82,7 +87,8 @@ pub fn open(paths: &[PathBuf]) -> Result<Lif, String> {
     let whole = channel_of(&paths[0]).map_or(s.name.clone(), |c| Path::new(&c.1).file_stem().unwrap_or_default().to_string_lossy().into_owned());
     (s.name, s.path) = (whole.clone(), whole);
     s.details = size_details(&s, "TIFF, one file per channel");
-    Ok(Lif { path: paths[0].clone(), series: vec![Arc::new(s)], map: Bytes::Own(data), picture: true })
+    s.details.extend(files.iter().flat_map(|f| &f.series[0].details).find(|d| d.0 == "Numbers").cloned());
+    Ok(Lif { path: paths[0].clone(), series: vec![Arc::new(s)], map: Bytes::Own(data), picture: true, warnings: vec![], originals: Originals::new(paths) })
 }
 
 /// A PNG or JPEG file.
@@ -119,12 +125,12 @@ fn photo(path: &Path) -> Result<Lif, String> {
         .collect();
     let dim = |id, n: usize, inc| Dim { id, n, origin: 0.0, length: (n - 1) as f64, unit: String::new(), inc };
     let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let mut s = Series { name: name.clone(), path: name, dims: vec![dim(X, w, bpp), dim(Y, h, bpp * w)], channels, offset: 0, size: data.len(), ex: None, em: None, band: None, stamps: None, details: vec![], mosaic: None, starts: None, blocks: None };
+    let mut s = Series { name: name.clone(), path: name, dims: vec![dim(X, w, bpp), dim(Y, h, bpp * w)], channels, offset: 0, size: data.len(), ex: None, em: None, band: None, stamps: None, details: vec![], mosaic: None, starts: None, blocks: None, less: None };
     s.details = size_details(&s, if format == Some(image::ImageFormat::Jpeg) { "JPEG" } else { "PNG" });
     if color.channel_count() == 4 || color.channel_count() == 2 {
         s.details.push(("Transparency".into(), "left out".into()));
     }
-    Ok(Lif { path: path.into(), series: vec![Arc::new(s)], map: Bytes::Own(data), picture: true })
+    Ok(Lif { path: path.into(), series: vec![Arc::new(s)], map: Bytes::Own(data), picture: true, warnings: vec![], originals: Originals::new(&[path]) })
 }
 
 /// Numbers in floating point have no full scale: the largest one found stands for it.

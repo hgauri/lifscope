@@ -2,6 +2,7 @@
 use super::save::{profile_figure, safe_name};
 use super::*;
 use crate::export::{self, Notes};
+use crate::keep;
 use crate::movie::{self, Format, Movie};
 use eframe::egui::{DragValue, RichText, Ui, vec2};
 use rayon::prelude::*;
@@ -37,12 +38,20 @@ pub(super) struct ExportSettings {
     depth: bool,
     stamp: bool,
     names: bool,
+    /// The ffmpeg program, if it was chosen by hand.
+    ffmpeg: Option<PathBuf>,
+}
+
+impl ExportSettings {
+    fn ffmpeg(&self) -> Option<PathBuf> {
+        self.ffmpeg.clone().filter(|p| p.is_file()).or_else(movie::ffmpeg)
+    }
 }
 
 impl Default for ExportSettings {
     fn default() -> Self {
         let format = if movie::ffmpeg().is_some() { Format::Mp4 } else { Format::Gif };
-        ExportSettings { which: Which::All, stacks: false, pictures: true, every: false, curves: true, graphs: true, results: true, movies: false, shared: false, format, fps: 10.0, reduce: 1, depth: false, stamp: true, names: true }
+        ExportSettings { which: Which::All, stacks: false, pictures: true, every: false, curves: true, graphs: true, results: true, movies: false, shared: false, format, fps: 10.0, reduce: 1, depth: false, stamp: true, names: true, ffmpeg: None }
     }
 }
 
@@ -66,7 +75,7 @@ struct Batch {
 }
 
 /// The first of `name.end`, `name (2).end`, … that is not there yet: nothing is overwritten.
-fn unused(folder: &Path, name: &str, end: &str) -> PathBuf {
+pub(super) fn unused(folder: &Path, name: &str, end: &str) -> PathBuf {
     let dot = if end.is_empty() { "" } else { "." };
     (1..).map(|i| folder.join(if i == 1 { format!("{name}{dot}{end}") } else { format!("{name} ({i}){dot}{end}") })).find(|p| !p.exists()).unwrap()
 }
@@ -142,7 +151,7 @@ fn film(s: &SeriesRef, look: &Look, frames: &[(usize, usize)], path: &Path, set:
         for f in part.par_iter().map(draw).collect::<Vec<_>>() {
             let (rgba, w, h) = f?;
             if out.is_none() {
-                out = Some(Movie::new(path, o.format, (w, h), o.fps)?);
+                out = Some(Movie::new(path, o.format, (w, h), o.fps, o.ffmpeg().as_deref())?);
             }
             out.as_mut().unwrap().add(rgba)?;
             done += 1;
@@ -203,7 +212,7 @@ impl Batch {
         let lines = if o.curves || o.graphs || o.results { curves(s, &look, self.reference.as_ref(), &self.settings.options) } else { vec![] };
         if o.curves && series.planes() > 1 {
             let text = profile::table(&lines, App::axis_label(series), ',');
-            std::fs::write(unused(folder, &format!("{name}_curves"), "csv"), format!("\u{feff}{text}")).map_err(|e| e.to_string())?;
+            keep::write_table(&unused(folder, &format!("{name}_curves"), "csv"), &text)?;
         }
         if o.graphs && series.planes() > 1 {
             export::save_figure(&profile_figure(s, &lines, &self.settings), &unused(folder, &format!("{name}_graph"), "png"), 300.0)?;
@@ -217,8 +226,8 @@ impl Batch {
         for l in lines.iter().filter(|_| o.results) {
             let i = look.k.min(l.y.len() - 1);
             let text = |v: Option<&f64>| v.filter(|v| v.is_finite()).map_or(String::new(), |v| v.to_string());
-            for row in profile::peak_table(std::slice::from_ref(l), ',').lines().skip(1) {
-                rows += &format!("{file},{},{},{},{},{},{row}\n", profile::quote(&series.path), profile::quote(&place), series.unit(), text(l.y.get(i)), text(l.sd.get(i)));
+            for row in profile::peak_rows(std::slice::from_ref(l), ',').lines().skip(1) {
+                rows += &format!("{file},{},{},{},{},{},{row},{}\n", profile::quote(&series.path), profile::quote(&place), series.unit(), text(l.y.get(i)), text(l.sd.get(i)), profile::quote(&l.note));
             }
         }
         Ok(rows)
@@ -227,27 +236,34 @@ impl Batch {
     /// Every series in turn. One that fails does not stop the others.
     fn run(self, folder: &Path, mut tick: impl FnMut(f32) -> bool) -> Result<String, String> {
         let n = self.list.len();
-        let (mut table, mut failed) = (String::new(), vec![]);
+        let (mut table, mut failed, mut damaged) = (String::new(), vec![], vec![]);
         std::fs::create_dir_all(folder).map_err(|e| format!("Nothing was exported, because the folder {} cannot be used: {e}", folder.display()))?;
         for (i, (s, look)) in self.list.iter().enumerate() {
             if !tick(i as f32 / n as f32) {
-                return Err("Export cancelled. The files written so far are kept.".into());
+                return Ok("Export cancelled. The files written so far are kept.".into());
             }
             match self.one(s, look.clone(), folder, &mut |p| tick((i as f32 + p) / n as f32)) {
                 Ok(rows) => table += &rows,
-                Err(e) if e == "Cancelled" => return Err("Export cancelled. The files written so far are kept.".into()),
+                Err(e) if e == "Cancelled" => return Ok("Export cancelled. The files written so far are kept.".into()),
                 Err(e) => failed.push((s.get().name.clone(), e)),
+            }
+            if let Some(d) = s.get().damage() {
+                damaged.push((s.get().name.clone(), d));
             }
         }
         if self.settings.export.results && !table.is_empty() {
-            let head = profile::peak_table(&[], ',');
-            std::fs::write(unused(folder, "results", "csv"), format!("\u{feff}File,Series,Image shown,Unit of the axis,Value there,SD of the pixels there,{head}{table}")).map_err(|e| e.to_string())?;
+            let head = profile::peak_rows(&[], ',');
+            keep::write_table(&unused(folder, "results", "csv"), &format!("File,Series,Image shown,Unit of the axis,Value there,SD of the pixels there,{},Note\n{table}", head.trim_end()))?;
         }
         let into = files::name_of(folder);
-        match failed.len() {
-            0 => Ok(format!("Exported {n} series to {into}")),
-            f => Err(format!("Exported {} of {n} series to {into}. Not exported: {}", n - f, reasons(&failed))),
+        let mut said = match failed.len() {
+            0 => format!("Exported {n} series to {into}"),
+            f => format!("Exported {} of {n} series to {into}. Not exported: {}", n - f, reasons(&failed)),
+        };
+        if !damaged.is_empty() {
+            said += &format!(". Damaged, so images are partly black and values are missing: {}", reasons(&damaged));
         }
+        if failed.is_empty() && damaged.is_empty() { Ok(said) } else { Err(said) }
     }
 }
 
@@ -275,21 +291,12 @@ fn reasons(failed: &[(String, String)]) -> String {
     out.join("; ")
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_reason_is_given_once() {
-        let failed: Vec<(String, String)> = (0..86).map(|i| (format!("S{i}"), if i == 85 { "no" } else { "disk full" }.into())).collect();
-        assert_eq!(super::reasons(&failed), "S0, S1, S2 and 82 more (disk full); S85 (no)");
-    }
-}
-
 impl App {
     pub(super) fn open_export(&mut self, movie: bool) {
         let Some(s) = self.current() else { return };
         self.settings.export.reduce = if movie { self.settings.export.reduce } else { 1 };
         let n = frames(s.get(), &self.looks[&s], self.settings.export.depth).len();
-        self.asked = Asked { movie, span: (1, n), mp4: movie::ffmpeg().is_some() };
+        self.asked = Asked { movie, span: (1, n), mp4: self.settings.export.ffmpeg().is_some() };
         if !self.asked.mp4 && self.settings.export.format == Format::Mp4 {
             self.settings.export.format = Format::Gif;
         }
@@ -306,7 +313,8 @@ impl App {
     }
 
     fn movie_form(&mut self, ui: &mut Ui) {
-        let mp4 = self.asked.mp4;
+        let mut mp4 = self.asked.mp4;
+        let mut choose = false;
         let o = &mut self.settings.export;
         theme::row(ui, "Format", |ui| {
             let mut options = vec![(Format::Avi, "AVI, Motion JPEG"), (Format::Gif, "Animated GIF")];
@@ -315,8 +323,20 @@ impl App {
             }
             theme::pick(ui, "movie format", &mut o.format, &options)
         });
+        if !mp4 || o.format == Format::Mp4 {
+            theme::row(ui, "Written by", |ui| {
+                choose = ui.button("Choose…").on_hover_text("Choose the ffmpeg program that writes MP4").clicked();
+                let exe = o.ffmpeg();
+                let text = exe.as_ref().map_or("ffmpeg not found".into(), |p| p.display().to_string());
+                ui.add(egui::Label::new(RichText::new(&text).small().color(theme::MUTED)).truncate()).on_hover_text(text);
+            });
+        }
         if !mp4 {
-            theme::hint(ui, "MP4 is offered once the free program ffmpeg is installed (ffmpeg.org).");
+            theme::hint(ui, "MP4 needs the free program ffmpeg (ffmpeg.org).");
+        }
+        if choose && let Some(p) = rfd::FileDialog::new().set_title("Choose the ffmpeg program").pick_file() {
+            (o.ffmpeg, mp4) = (Some(p), true);
+            self.asked.mp4 = mp4;
         }
         theme::row(ui, "Speed", |ui| theme::number(ui, 130.0, DragValue::new(&mut o.fps).range(0.5..=50.0).speed(0.1).max_decimals(1).suffix(" frames/s")));
         theme::row(ui, "Size", |ui| theme::pick(ui, "movie size", &mut o.reduce, &[(1, "Full"), (2, "Half"), (4, "A quarter")]));
@@ -439,10 +459,11 @@ impl App {
         self.aside(ctx, move |tick| {
             let all = frames(s.get(), &look, set.export.depth);
             let name = files::name_of(&path);
-            film(&s, &look, &all[a - 1..b], &path, &set, tick).map(|()| format!("Saved {name}")).map_err(|e| if e == "Cancelled" { "Saving cancelled".into() } else { format!("{name} was not saved: {e}") })
+            super::save::outcome(&name, s.get(), film(&s, &look, &all[a - 1..b], &path, &set, tick))
         });
     }
 
+    #[cfg(any(debug_assertions, feature = "script"))]
     /// Scripted check: a movie file, or a folder and the letters of what goes there.
     pub(super) fn demo_export(&mut self, rest: &str, ctx: &egui::Context) {
         let (path, what) = rest.rsplit_once(' ').unwrap();
@@ -456,5 +477,14 @@ impl App {
         let has = |c: char| what.contains(c);
         (o.which, o.stacks, o.pictures, o.every, o.curves, o.graphs, o.results, o.movies, o.shared) = (if has('s') { Which::Selected } else { Which::All }, has('t'), has('p'), has('e'), has('c'), has('g'), has('r'), has('m'), has('R'));
         self.start_export(path.into(), ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_reason_is_given_once() {
+        let failed: Vec<(String, String)> = (0..86).map(|i| (format!("S{i}"), if i == 85 { "no" } else { "disk full" }.into())).collect();
+        assert_eq!(super::reasons(&failed), "S0, S1, S2 and 82 more (disk full); S85 (no)");
     }
 }

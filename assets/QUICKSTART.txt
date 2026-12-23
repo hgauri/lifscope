@@ -1,0 +1,21 @@
+LifScope: a viewer for Leica .lif files, Zeiss .czi files and image stacks
+
+1. Extract the whole ZIP file, then start LifScope.exe. There is nothing to
+   install. It needs 64-bit Windows 10 or later and OpenGL 3.3.
+2. Drop files or a folder on the window, or choose File > Open the sample.
+3. Drag on the image to measure a region. F1 lists every shortcut.
+
+The program is not signed, so Windows may say that it does not know who made it.
+Before you start it, compare the SHA-256 of the ZIP file with the one on the page
+you got it from:   Get-FileHash <name of the ZIP file>
+If they differ, delete it. On a managed computer, ask your IT department first.
+
+Copy recordings from network drives or USB sticks to a local disk before you open
+them. Your files are only read, never changed.
+
+Settings and recent files are kept in %APPDATA%\LifScope (File > Clear history).
+To remove LifScope, delete its folder and that one.
+
+MP4 movies need ffmpeg (ffmpeg.org), which is not included. AVI and GIF do not.
+
+https://github.com/hgauri/lifscope

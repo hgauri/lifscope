@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: If you use LifScope in your work, please cite it as below, with the version you used.
+title: "LifScope: a viewer and analysis program for Leica .lif and Zeiss .czi files"
+type: software
+authors:
+  - family-names: Gauri
+    given-names: Hashir
+version: 1.1.0
+date-released: 2026-12-23
+license: MIT
+repository-code: https://github.com/hgauri/lifscope

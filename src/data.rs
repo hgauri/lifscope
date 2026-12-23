@@ -1,4 +1,5 @@
 //! Regions, their statistics, reduced pictures and volumes, and the background workers that make them.
+use crate::cover;
 use crate::lif::{Lif, Pixel, Series};
 use rayon::prelude::*;
 use std::collections::HashSet;
@@ -95,9 +96,61 @@ impl Roi {
     }
 }
 
+/// What a region holds. Pixels that were never recorded do not count; damaged ones leave it without a value.
+#[derive(Clone, Copy, Debug)]
+pub struct Stat {
+    pub mean: f64,
+    pub sd: f64,
+    pub gaps: usize,
+    pub damaged: bool,
+}
+
+/// Mean and standard deviation of the recorded pixels of a region, by the marks of `cover`.
+pub fn stats_of(px: &[u8], kind: Pixel, (w, h): (usize, usize), roi: Option<Roi>, marks: Option<&[u8]>) -> Stat {
+    let ((y0, y1), bpp) = (rows(h, roi), kind.bytes());
+    let line = |y: usize| roi.map_or(0..w, |r| r.span(y, w));
+    let (mut gaps, mut damaged) = (0, false);
+    if let Some(m) = marks {
+        for y in y0..y1 {
+            for v in &m[y * w..][line(y)] {
+                gaps += usize::from(*v == cover::GAP);
+                damaged |= *v == cover::DAMAGED;
+            }
+        }
+    }
+    let nan = f64::NAN;
+    if damaged {
+        return Stat { mean: nan, sd: nan, gaps, damaged };
+    }
+    let Some(m) = marks.filter(|_| gaps > 0) else {
+        let (mean, sd) = stats(px, kind, (w, h), roi);
+        return Stat { mean, sd, gaps, damaged };
+    };
+    let (mut n, mut s, mut s2) = (0usize, 0f64, 0f64);
+    for y in y0..y1 {
+        let c = line(y);
+        let mut marks = m[y * w..][c.clone()].iter();
+        each_value(&px[(y * w + c.start) * bpp..(y * w + c.end) * bpp], kind, 1, |v| {
+            if marks.next() == Some(&cover::RECORDED) {
+                let v = v as f64;
+                (n, s, s2) = (n + 1, s + v, s2 + v * v);
+            }
+        });
+    }
+    if n == 0 {
+        return Stat { mean: nan, sd: nan, gaps, damaged };
+    }
+    let mean = s / n as f64;
+    Stat { mean, sd: (s2 / n as f64 - mean * mean).max(0.0).sqrt(), gaps, damaged }
+}
+
+fn rows(h: usize, roi: Option<Roi>) -> (usize, usize) {
+    roi.map_or((0, h), |r| ((r.y0.max(0) as usize).min(h), (r.y1.max(0) as usize).min(h)))
+}
+
 /// Mean and standard deviation of one plane inside a region (the whole plane without one).
 pub fn stats(px: &[u8], kind: Pixel, (w, h): (usize, usize), roi: Option<Roi>) -> (f64, f64) {
-    let (y0, y1) = roi.map_or((0, h), |r| ((r.y0.max(0) as usize).min(h), (r.y1.max(0) as usize).min(h)));
+    let (y0, y1) = rows(h, roi);
     let bpp = kind.bytes();
     let (mut n, mut s, mut s2) = (0usize, 0f64, 0f64);
     for y in y0..y1 {
@@ -142,17 +195,34 @@ pub struct CurveKey {
 }
 
 pub struct Curve {
+    /// NaN where an image was not recorded there, or is damaged.
     pub mean: Vec<f64>,
     pub sd: Vec<f64>,
+    /// What to know about the numbers; mostly empty.
+    pub note: String,
 }
 
 /// Mean and SD of the region in every plane along the axis.
 pub fn curve(key: &CurveKey) -> Curve {
     let s = key.series.get();
-    let v: Vec<(f64, f64)> =
-        (0..s.planes()).into_par_iter().map(|k| stats(&s.plane(&key.series.file.map, key.ch, k, key.t), s.pixel(key.ch), s.size_px(), key.roi)).collect();
-    let (mean, sd) = v.into_iter().unzip();
-    Curve { mean, sd }
+    let v: Vec<Stat> = (0..s.planes())
+        .into_par_iter()
+        .map(|k| {
+            let (px, marks) = s.plane_and_marks(&key.series.file.map, key.ch, k, key.t);
+            stats_of(&px, s.pixel(key.ch), s.size_px(), key.roi, marks.as_deref())
+        })
+        .collect();
+    let of = |n: usize| if v.len() > 1 { format!("{n} of {} images", v.len()) } else { "the image".into() };
+    let damaged = v.iter().filter(|v| v.damaged).count();
+    let none = v.iter().filter(|v| !v.damaged && v.gaps > 0 && v.mean.is_nan()).count();
+    let part = v.iter().filter(|v| v.gaps > 0 && !v.mean.is_nan()).count();
+    let notes = [
+        s.less.clone(),
+        (damaged > 0).then(|| format!("no value where the file is damaged ({})", of(damaged))),
+        (none > 0).then(|| format!("no value where nothing was recorded ({})", of(none))),
+        (part > 0).then(|| format!("pixels that were never recorded are left out ({})", of(part))),
+    ];
+    Curve { mean: v.iter().map(|v| v.mean).collect(), sd: v.iter().map(|v| v.sd).collect(), note: notes.into_iter().flatten().collect::<Vec<_>>().join("; ") }
 }
 
 /// One picture for the graphics card.
@@ -305,9 +375,9 @@ pub fn band(key: &BandKey) -> BandImage {
     let colour = key.how == Combine::Colour;
     let nc = if colour { 3 } else { 1 };
     let mut acc = vec![0f32; w * h * nc];
-    for k in key.from..=key.to {
+    for (k, x) in xs.iter().enumerate().take(key.to + 1).skip(key.from) {
         let raw = s.plane(&key.series.file.map, key.ch, k, key.t);
-        let tint = crate::math::wl_rgb(xs[k]);
+        let tint = crate::math::wl_rgb(*x);
         acc.par_chunks_mut(w * nc).enumerate().for_each(|(y, out)| {
             let mut i = 0;
             each_value(&raw[y * w * kind.bytes()..(y + 1) * w * kind.bytes()], kind, 1, |v| {
@@ -351,7 +421,7 @@ pub struct Volume {
     pub nch: usize,
     pub wide: bool,
     pub data: Vec<u8>,
-    /// Voxel size in µm, x y z.
+    /// Voxel size, x y z: in µm, or in pixels where the file states no pixel size.
     pub voxel: [f32; 3],
 }
 
@@ -393,9 +463,52 @@ pub fn volume(key: &VolumeKey) -> Volume {
             acc.iter().enumerate().for_each(|(i, v)| put(i, *v));
         }
     });
-    let px = s.pixel_um().unwrap_or(1.0) as f32;
-    let dz = s.axis().and_then(|d| d.step_um()).unwrap_or(px as f64) as f32;
+    let (px, dz, _) = voxel(s);
+    let (px, dz) = (px as f32, dz as f32);
     Volume { dims: [vw, vh, vz], nch, wide, data, voxel: [px * f as f32, px * f as f32, dz * fz as f32] }
+}
+
+/// Width and depth of a voxel for drawing, and whether they are true to scale. Without a pixel size or a plane spacing the
+/// planes are drawn one pixel apart, which says nothing about the specimen.
+fn voxel(s: &Series) -> (f64, f64, bool) {
+    match (s.pixel_um(), depth_um(s)) {
+        (Some(px), Some(dz)) => (px, dz, true),
+        (Some(px), None) => (px, px, false),
+        (None, _) => (1.0, 1.0, false),
+    }
+}
+
+fn depth_um(s: &Series) -> Option<f64> {
+    s.axis().and_then(|d| d.step_um())
+}
+
+/// What stands at the sides of the box around a stack that is `ext` voxels wide, high and deep: lengths where the file
+/// gives them, and otherwise only the numbers of pixels and planes.
+pub fn sides(s: &Series, ext: [f64; 3]) -> [String; 3] {
+    let ((w, h), um) = (s.size_px(), crate::export::um_text);
+    let flat = |name: &str, n: usize, e: f64| s.pixel_um().map_or(format!("{name} {n} px"), |_| format!("{name} {}", um(e)));
+    let deep = match (depth_um(s), s.pixel_um()) {
+        // drawn to scale, so the length of the box counts
+        (Some(_), Some(_)) => format!("z {}", um(ext[2])),
+        (Some(dz), None) => format!("z {}", um(dz * s.planes() as f64)),
+        (None, _) => format!("z {} planes", s.planes()),
+    };
+    [flat("x", w, ext[0]), flat("y", h, ext[1]), deep]
+}
+
+/// The depth of a stack for its colour bar: how much, and in what.
+pub fn depth(s: &Series) -> (f64, &'static str) {
+    depth_um(s).map_or((s.planes() as f64, "planes"), |dz| (dz * s.planes() as f64, "µm"))
+}
+
+/// Why a stack is not drawn in its true proportions, if it is not.
+pub fn unscaled(s: &Series) -> Option<&'static str> {
+    match (s.pixel_um(), depth_um(s)) {
+        (Some(_), Some(_)) => None,
+        (Some(_), None) => Some("Not to scale in z: the file does not state the distance of the planes"),
+        (None, Some(_)) => Some("Not to scale: the file does not state the pixel size"),
+        (None, None) => Some("Not to scale: the file states neither pixel size nor plane distance"),
+    }
 }
 
 struct Queue<K> {

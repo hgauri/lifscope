@@ -1,6 +1,6 @@
 [package]
 name = "lifscope"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 description = "Fast viewer and analysis for Leica .lif and Zeiss .czi files and image stacks"
 license = "MIT"
@@ -14,6 +14,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "lifscope"
 path = "src/main.rs"
+
+[features]
+# scripted checks of the window (LIFSCOPE_DEMO, src/demo.rs); builds for testing have them anyway, released programs do not
+script = []
 
 [dependencies]
 bytemuck = "1"
@@ -30,6 +34,10 @@ ruzstd = "0.9"
 serde = { version = "1", features = ["derive"] }
 tiff = "0.11"
 weezl = "0.1"
+
+# the icon and the version that Windows shows for the program
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
 
 [dev-dependencies]
 serde_json = "1"

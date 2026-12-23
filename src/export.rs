@@ -1,11 +1,12 @@
 //! Files: figures (SVG, PNG), pictures (PNG) and ImageJ TIFF stacks.
 use crate::data::Plane;
+use crate::keep;
 use crate::lif::{Kind, Lif, Pixel, T, Z};
 use crate::math::{fmt, ticks};
 use crate::profile::Line;
 use resvg::{tiny_skia, usvg};
 use std::fmt::Write as _;
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -146,7 +147,7 @@ fn save_png(map: &tiny_skia::Pixmap, path: &Path, dpi: Option<f64>) -> Result<()
         out.extend(crc32(&chunk).to_be_bytes());
     }
     out.extend(&bytes[33..]);
-    std::fs::write(path, out).map_err(|e| e.to_string())
+    keep::write(path, out)
 }
 
 fn crc32(data: &[u8]) -> u32 {
@@ -165,7 +166,7 @@ pub fn raster(svg: &str, w: u32) -> Result<(usize, usize, Vec<u8>), String> {
 /// Writes the figure as .svg or .png, by the ending of the name.
 pub fn save_figure(svg: &str, path: &Path, dpi: f64) -> Result<(), String> {
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
-        return std::fs::write(path, svg).map_err(|e| e.to_string());
+        return keep::write(path, svg);
     }
     let tree = tree(svg)?;
     let k = dpi as f32 / 96.0;
@@ -282,9 +283,15 @@ pub fn save_tiff(file: &Lif, idx: usize, path: &Path, progress: impl FnMut(f32) 
         let t = if s.kind() == Kind::Time { s.axis_values() } else { s.dim(T).map(|d| d.values()).unwrap_or_default() };
         let _ = writeln!(text, "finterval={:.6}", (t[t.len() - 1] - t[0]) / (t.len() - 1) as f64);
     }
+    if let Some(l) = &s.less {
+        let _ = writeln!(text, "shown={l}");
+    }
+    if s.blocks.is_some() {
+        let _ = writeln!(text, "damage={ROOM}");
+    }
     text += "loop=false\n\0";
     // ImageJ's order: channel fastest, then slice, then frame
-    write_tiff(path, (w, h), kind, n, &text, um, |i| s.plane(&file.map, i % nc, i / nc % nk, i / nc / nk).to_vec(), progress)
+    write_tiff(path, (w, h), kind, n, &text, um, |i| s.plane(&file.map, i % nc, i / nc % nk, i / nc / nk).to_vec(), || s.damage(), progress)
 }
 
 /// Images of numbers under their names, as a stack of 32-bit floats.
@@ -298,15 +305,18 @@ pub fn save_maps(path: &Path, (w, h): (usize, usize), maps: &[(String, Vec<f32>)
         let _ = writeln!(text, "map{}={}", i + 1, m.0.replace('\n', " "));
     }
     text += "loop=false\n\0";
-    write_tiff(path, (w, h), Pixel::F32, n, &text, um, |i| maps[i].1.iter().flat_map(|v| v.to_le_bytes()).collect(), |_| true)
+    write_tiff(path, (w, h), Pixel::F32, n, &text, um, |i| maps[i].1.iter().flat_map(|v| v.to_le_bytes()).collect(), || None, |_| true)
 }
 
+/// Space in the notes of a TIFF file for what is only known once all images were read.
+const ROOM: &str = "                                                                                                                        ";
+
 #[allow(clippy::too_many_arguments)]
-fn write_tiff(path: &Path, (w, h): (usize, usize), kind: Pixel, n: usize, text: &str, um: Option<f64>, plane: impl Fn(usize) -> Vec<u8>, mut progress: impl FnMut(f32) -> bool) -> Result<(), String> {
+fn write_tiff(path: &Path, (w, h): (usize, usize), kind: Pixel, n: usize, text: &str, um: Option<f64>, plane: impl Fn(usize) -> Vec<u8>, last: impl Fn() -> Option<String>, mut progress: impl FnMut(f32) -> bool) -> Result<(), String> {
     let bytes = w * h * kind.bytes();
-    let part = path.with_extension("part");
+    let part = keep::Part::new(path)?;
     let write = || -> Result<bool, std::io::Error> {
-        let mut f = BufWriter::with_capacity(1 << 20, std::fs::File::create(&part)?);
+        let mut f = BufWriter::with_capacity(1 << 20, std::fs::File::create(part.file())?);
         // header, description, resolution, then for every image its directory and pixels
         let res_at = 8 + text.len().next_multiple_of(2);
         let first = res_at + 8;
@@ -350,19 +360,20 @@ fn write_tiff(path: &Path, (w, h): (usize, usize), kind: Pixel, n: usize, text: 
                 return Ok(false);
             }
         }
+        // what was found on the way goes where room was left for it
+        if let (Some(at), Some(t)) = (text.find(ROOM), last()) {
+            let mut t: String = t.chars().filter(|c| c.is_ascii() && !c.is_ascii_control()).take(ROOM.len()).collect();
+            t += &" ".repeat(ROOM.len() - t.len());
+            f.seek(std::io::SeekFrom::Start(8 + at as u64))?;
+            f.write_all(t.as_bytes())?;
+        }
         f.flush()?;
         Ok(true)
     };
     let mut write = write;
     match write() {
-        Ok(true) => std::fs::rename(&part, path).map_err(|e| e.to_string()),
-        Ok(false) => {
-            let _ = std::fs::remove_file(&part);
-            Err("Cancelled".into())
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(&part);
-            Err(e.to_string())
-        }
+        Ok(true) => part.done(),
+        Ok(false) => Err("Cancelled".into()),
+        Err(e) => Err(e.to_string()),
     }
 }

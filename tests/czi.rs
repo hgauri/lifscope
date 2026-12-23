@@ -57,7 +57,7 @@ fn every_packing_and_layout_gives_the_pixels_czifile_reads() {
                 }
             }
         }
-        assert!(f.series.iter().skip(1).all(|s| s.blocks.as_ref().unwrap().trouble.lock().unwrap().is_none()), "{name}");
+        assert!(f.series.iter().all(|s| s.damage().is_none()), "{name}");
     }
 }
 
@@ -141,7 +141,7 @@ fn what_cannot_be_read_is_said() {
     let f = czi::open(&to).unwrap();
     let s = &f.series[0];
     assert!(values(&f, 0, 3, 0, 0).iter().all(|v| *v == 0.0) && values(&f, 0, 0, 0, 0).iter().any(|v| *v > 0.0));
-    assert!(s.blocks.as_ref().unwrap().trouble.lock().unwrap().as_ref().unwrap().contains("cannot be unpacked"));
+    assert!(s.damage().unwrap().contains("cannot be unpacked"));
     drop(f);
     std::fs::remove_file(&to).unwrap();
 }

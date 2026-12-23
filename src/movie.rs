@@ -1,9 +1,11 @@
 //! Movies: MP4 through ffmpeg when it is installed, AVI (Motion JPEG) and animated GIF without any other program.
 use image::codecs::{gif::GifEncoder, gif::Repeat, jpeg::JpegEncoder};
+use crate::keep::Part;
 use image::{Delay, ExtendedColorType, Frame, RgbaImage};
 use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::process::{Child, Command, Stdio};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -23,13 +25,13 @@ impl Format {
     }
 }
 
-/// The ffmpeg program: next to this one, on the PATH, or where it is usually put on Windows.
+/// The ffmpeg program on the PATH, or where it is usually put on Windows. A file that only lies next to this program is not
+/// trusted: in a folder of downloads it could be anything.
 pub fn ffmpeg() -> Option<PathBuf> {
     let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
-    let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join(name)));
     let path = std::env::var_os("PATH").unwrap_or_default();
     let usual = [r"C:\ffmpeg\ffmpeg.exe", r"C:\ffmpeg\bin\ffmpeg.exe", r"C:\Program Files\ffmpeg\bin\ffmpeg.exe"].map(PathBuf::from);
-    beside.into_iter().chain(std::env::split_paths(&path).filter(|p| p.is_absolute()).map(|p| p.join(name))).chain(usual).find(|p| p.is_file())
+    std::env::split_paths(&path).filter(|p| p.is_absolute()).map(|p| p.join(name)).chain(usual).find(|p| p.is_file())
 }
 
 const LIMIT: u64 = 2 << 30;
@@ -37,15 +39,42 @@ const LIMIT: u64 = 2 << 30;
 enum To {
     Mp4(Child),
     Avi { file: BufWriter<File>, sizes: Vec<u32>, at: u64 },
-    Gif(Box<GifEncoder<BufWriter<File>>>),
+    Gif(Box<GifEncoder<Told>>, Arc<Mutex<Option<String>>>),
+    /// Closed.
+    None,
+}
+
+/// A file that tells what went wrong even in its last bytes, which the GIF encoder writes on its way out without a word.
+struct Told(BufWriter<File>, Arc<Mutex<Option<String>>>);
+
+impl Told {
+    fn note<T>(&self, r: std::io::Result<T>) -> std::io::Result<T> {
+        r.inspect_err(|e| *self.1.lock().unwrap() = Some(e.to_string()))
+    }
+}
+
+impl Write for Told {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        let r = self.0.write(b);
+        self.note(r)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        let r = self.0.flush();
+        self.note(r)
+    }
+}
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        let _ = self.flush();
+    }
 }
 
 /// Takes the pictures one by one, all of the same size.
 pub struct Movie {
     to: To,
     /// Written under another name until it is complete.
-    part: PathBuf,
-    path: PathBuf,
+    part: Option<Part>,
     size: (usize, usize),
     fps: f64,
 }
@@ -55,18 +84,18 @@ fn text(e: impl std::fmt::Display) -> String {
 }
 
 impl Movie {
-    pub fn new(path: &Path, format: Format, size: (usize, usize), fps: f64) -> Result<Movie, String> {
-        // the ending has to stay, ffmpeg goes by it
-        let part = path.with_extension(format!("part.{}", format.ending()));
-        let create = || File::create(&part).map(BufWriter::new).map_err(text);
+    /// `ffmpeg` is needed for MP4 only.
+    pub fn new(path: &Path, format: Format, size: (usize, usize), fps: f64, ffmpeg: Option<&Path>) -> Result<Movie, String> {
+        let part = Part::new(path)?;
+        let create = || File::create(part.file()).map(BufWriter::new).map_err(text);
         let to = match format {
             Format::Mp4 => {
-                let exe = ffmpeg().ok_or("MP4 needs the free program ffmpeg (ffmpeg.org). AVI and GIF work without it.")?;
+                let exe = ffmpeg.ok_or("MP4 needs the free program ffmpeg (ffmpeg.org). AVI and GIF work without it.")?;
                 let mut c = Command::new(exe);
                 // H.264 needs even sides: one row or column of black is added where they are not
                 c.args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{}x{}", size.0, size.1), "-r", &fps.to_string(), "-i", "-"])
                     .args(["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
-                    .arg(&part)
+                    .arg(part.file())
                     .stdin(Stdio::piped())
                     .stdout(Stdio::null())
                     .stderr(Stdio::piped());
@@ -80,12 +109,13 @@ impl Movie {
                 To::Avi { file, sizes: vec![], at: 0 }
             }
             Format::Gif => {
-                let mut e = GifEncoder::new_with_speed(create()?, 10);
+                let trouble = Arc::new(Mutex::new(None));
+                let mut e = GifEncoder::new_with_speed(Told(create()?, trouble.clone()), 10);
                 e.set_repeat(Repeat::Infinite).map_err(text)?;
-                To::Gif(Box::new(e))
+                To::Gif(Box::new(e), trouble)
             }
         };
-        Ok(Movie { to, part, path: path.into(), size, fps })
+        Ok(Movie { to, part: Some(part), size, fps })
     }
 
     /// One more picture, RGBA.
@@ -110,7 +140,8 @@ impl Movie {
                 file.write_all(b"00dc").and_then(|()| file.write_all(&n.to_le_bytes())).and_then(|()| file.write_all(&jpeg)).map_err(text)?;
                 sizes.push(n);
             }
-            To::Gif(e) => {
+            To::None => return Err("The movie is closed".into()),
+            To::Gif(e, _) => {
                 // players show frames shorter than 20 ms at their own speed
                 let ms = (1000.0 / self.fps).round().max(20.0) as u32;
                 let image = RgbaImage::from_raw(w, h, rgba).ok_or("The picture is damaged")?;
@@ -140,12 +171,16 @@ impl Movie {
                 }
                 file.write_all(&index).and_then(|()| file.seek(SeekFrom::Start(0))).and_then(|_| file.write_all(&avi_head(self.size, self.fps, sizes, *at as u32))).and_then(|()| file.flush()).map_err(text)?;
             }
-            To::Gif(_) => {}
+            To::Gif(..) | To::None => {}
         }
         // the file is closed before it gets its name
-        let (part, path) = (std::mem::take(&mut self.part), std::mem::take(&mut self.path));
-        drop(self);
-        std::fs::rename(&part, &path).map_err(text)
+        if let To::Gif(e, trouble) = std::mem::replace(&mut self.to, To::None) {
+            drop(e);
+            if let Some(e) = trouble.lock().unwrap().take() {
+                return Err(e);
+            }
+        }
+        self.part.take().ok_or("The movie is closed")?.done()
     }
 }
 
@@ -155,10 +190,8 @@ impl Drop for Movie {
             let _ = c.kill();
             let _ = c.wait();
         }
-        // unfinished
-        if !self.part.as_os_str().is_empty() {
-            let _ = std::fs::remove_file(&self.part);
-        }
+        // the file is closed before what is unfinished is removed
+        self.to = To::None;
     }
 }
 

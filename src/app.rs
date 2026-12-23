@@ -62,6 +62,7 @@ pub enum Tab {
 enum Dialog {
     Shortcuts,
     About,
+    Licenses,
     /// Many series, or a movie of one.
     Export,
 }
@@ -215,6 +216,8 @@ impl Thumbs {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Settings {
+    /// Keep the files opened, and what was set in them, for the next time.
+    remember: bool,
     recent: Vec<PathBuf>,
     tool: Tool,
     options: Options,
@@ -253,6 +256,7 @@ impl Default for VolumeSettings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            remember: true,
             recent: vec![],
             tool: Tool::Rect,
             options: Options::default(),
@@ -359,6 +363,10 @@ pub struct App {
     history: HashMap<SeriesRef, History>,
     /// From earlier, the latest last.
     kept: Vec<Kept>,
+    /// Files whose regions are not to be kept, because the history was cleared while they were open.
+    forgotten: HashSet<PathBuf>,
+    /// Series whose damage was reported.
+    told: HashSet<SeriesRef>,
     dialog: Option<Dialog>,
     asked: batch::Asked,
     full: bool,
@@ -367,6 +375,7 @@ pub struct App {
     /// Where the image was painted, and whether to save or copy that part of the next frame.
     stage: egui::Rect,
     snapshot: Option<save::Snapshot>,
+    #[cfg(any(debug_assertions, feature = "script"))]
     demo: Option<crate::demo::Demo>,
 }
 
@@ -438,12 +447,15 @@ impl App {
             probe: None,
             history: HashMap::new(),
             kept: cc.storage.and_then(|s| eframe::get_value(s, "kept")).unwrap_or_default(),
+            forgotten: HashSet::new(),
+            told: HashSet::new(),
             dialog: None,
             asked: Default::default(),
             full: false,
             sort: None,
             stage: egui::Rect::NOTHING,
             snapshot: None,
+            #[cfg(any(debug_assertions, feature = "script"))]
             demo: crate::demo::Demo::from_env(),
         };
         app.open(paths, &cc.egui_ctx);
@@ -479,7 +491,10 @@ impl App {
 
     /// Writes down what was set by hand so far.
     fn keep(&mut self) {
-        for (s, l) in &self.looks {
+        if !self.settings.remember {
+            return;
+        }
+        for (s, l) in self.looks.iter().filter(|(s, _)| !self.forgotten.contains(&s.file.path)) {
             self.kept.retain(|k| !k.is(s));
             let k = Kept::of(s, l);
             if k.worth() {
@@ -569,7 +584,10 @@ impl App {
                 News::Opened(path, Ok(f)) => {
                     self.opening -= 1;
                     let f = Arc::new(f);
-                    if f.series.is_empty() {
+                    for w in &f.warnings {
+                        self.say(format!("{}: {w}", f.file_name()), true);
+                    }
+                    if f.series.is_empty() && f.warnings.is_empty() {
                         self.say(format!("{} holds no images", f.file_name()), true);
                     }
                     let first = f.series.iter().position(|s| s.kind() == Kind::Lambda).unwrap_or(0);
@@ -952,8 +970,10 @@ fn base_of(o: &Options, look: &Look, reference: Option<&SeriesRef>, k: &CurveKey
 /// A measured curve with the chosen background, smoothing, scale and fit.
 fn line_of((label, color, key): (&str, [u8; 3], &CurveKey), c: &Curve, base: Option<(&CurveKey, &Curve)>, o: &Options, here: f64) -> Line {
     let bx = base.map(|b| b.0.series.get().axis_values());
+    let of_base = base.as_ref().map(|b| &b.1.note).filter(|n| !n.is_empty()).map(|n| format!("background: {n}"));
+    let note = [Some(c.note.clone()).filter(|n| !n.is_empty()), of_base].into_iter().flatten().collect::<Vec<_>>().join("; ");
     let base = base.zip(bx.as_ref()).map(|(b, x)| (x.as_slice(), b.1.mean.as_slice()));
-    profile::build(profile::Raw { label: label.into(), color, x: &key.series.get().axis_values(), mean: &c.mean, sd: &c.sd, base }, o, here)
+    Line { note, ..profile::build(profile::Raw { label: label.into(), color, x: &key.series.get().axis_values(), mean: &c.mean, sd: &c.sd, base }, o, here) }
 }
 
 /// Every how many planes the small pictures are made, and how much each is reduced.
@@ -966,7 +986,7 @@ fn thumb_scale(s: &Series) -> (usize, usize) {
 
 /// The plane to begin with: the brightest one, but the first of a time series.
 fn first_plane(s: &Series, mean: &[f64]) -> usize {
-    if s.kind() == Kind::Time { 0 } else { (0..mean.len()).max_by(|a, b| mean[*a].total_cmp(&mean[*b])).unwrap_or(0) }
+    if s.kind() == Kind::Time { 0 } else { (0..mean.len()).filter(|k| mean[*k].is_finite()).max_by(|a, b| mean[*a].total_cmp(&mean[*b])).unwrap_or(0) }
 }
 
 /// The channels switched on, in their colours, added up as RGBA.
@@ -1005,8 +1025,9 @@ impl eframe::App for App {
             self.settings.options.fit = Fit::None;
         }
         let current = self.current();
-        if let Some(e) = current.as_ref().and_then(|s| s.get().blocks.as_ref()?.trouble.try_lock().ok()?.take()) {
-            self.say(format!("{}: {e}", current.as_ref().unwrap().file.file_name()), true);
+        if let Some((s, e)) = self.selected.iter().filter(|s| !self.told.contains(*s)).find_map(|s| Some((s.clone(), s.get().damage()?))) {
+            self.say(format!("{}, {}: {e}. Values measured there are left empty.", s.file.file_name(), s.get().name), true);
+            self.told.insert(s);
         }
         if let Some(s) = &current {
             self.remember(s);
@@ -1053,6 +1074,7 @@ impl eframe::App for App {
             p.rect_filled(r, 0.0, Color32::from_black_alpha(170));
             p.text(r.center(), egui::Align2::CENTER_CENTER, "Drop to open", theme::strong(22.0), Color32::WHITE);
         }
+        #[cfg(any(debug_assertions, feature = "script"))]
         if let Some(mut d) = self.demo.take()
             && !d.run(self, ctx) {
                 self.demo = Some(d);
@@ -1061,8 +1083,26 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.keep();
-        eframe::set_value(storage, "settings", &self.settings);
+        if !self.settings.remember {
+            self.settings.recent.clear();
+            self.kept.clear();
+        }
+        let mut settings = self.settings.clone();
+        if !settings.remember {
+            settings.compare.forget();
+        }
+        eframe::set_value(storage, "settings", &settings);
         eframe::set_value(storage, "kept", &self.kept);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let sample = files::sample_path();
+        self.close(None);
+        // in use by another window or not there, it just stays
+        if std::fs::remove_file(&sample).is_ok()
+            && let Some(p) = sample.parent() {
+                let _ = std::fs::remove_dir(p);
+            }
     }
 }
 
@@ -1086,6 +1126,7 @@ fn to_unit(tex: &Tex, r: (f32, f32)) -> (f32, f32) {
     (r.0 / unit(tex.kind), r.1 / unit(tex.kind))
 }
 
+#[cfg(any(debug_assertions, feature = "script"))]
 impl App {
     /// File, name and kind of every series, in the order the steps count them.
     pub(crate) fn demo_series(&self) -> Vec<String> {
@@ -1124,7 +1165,7 @@ impl App {
             "size" => ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(n[0], n[1]))),
             "zoom" => self.zoom = n[0],
             "act" => {
-                let all = action::KEYS.iter().map(|k| k.0).chain([Action::FullRange, Action::ResetLayout, Action::ShowTab(Tab::Results), Action::ShowTab(Tab::Messages), Action::ShowTab(Tab::Compare), Action::ExportMany, Action::ExportMovie, Action::ShowTab(Tab::Beads), Action::ShowTab(Tab::Unmixing), Action::RefCurves, Action::RefBrightest, Action::RefFind, Action::RefRefine, Action::RefCount, Action::RefClear, Action::RefPixel, Action::Unmix, Action::FindBeads, Action::FollowBeads, Action::ClearBeads, Action::ShowTab(Tab::Profile), Action::About, Action::ClearRegions, Action::ScaleBar, Action::Sample]);
+                let all = action::KEYS.iter().map(|k| k.0).chain([Action::FullRange, Action::ResetLayout, Action::ShowTab(Tab::Results), Action::ShowTab(Tab::Messages), Action::ShowTab(Tab::Compare), Action::ExportMany, Action::ExportMovie, Action::ShowTab(Tab::Beads), Action::ShowTab(Tab::Unmixing), Action::RefCurves, Action::RefBrightest, Action::RefFind, Action::RefRefine, Action::RefCount, Action::RefClear, Action::RefPixel, Action::Unmix, Action::FindBeads, Action::FollowBeads, Action::ClearBeads, Action::ShowTab(Tab::Profile), Action::About, Action::Licenses, Action::ClearHistory, Action::ClearRegions, Action::ScaleBar, Action::Sample]);
                 let a = all.into_iter().find(|a| a.label() == rest).unwrap_or_else(|| panic!("unknown action {rest}"));
                 self.run(a, ctx);
             }
