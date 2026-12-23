@@ -81,6 +81,8 @@ Each kind of series has its own mark (`paint_kind`), different in shape and in c
 | Row | `row` | label in an 80-point column, control in the rest |
 | Drop-down, number | `pick`, `number` | numbers can be dragged or typed |
 | View switch, tabs | `segments`, `tabs` | for two to four choices that stay in sight |
+| Choice in words | `words` | for the parts of one tab |
+| Table, plain graph | `sheet`, `graph` in `src/app/chart.rs` | what is shown is what is copied and saved |
 | Histogram | `histogram` | log counts, two handles, ramp of the colour table below |
 | Range of planes | `span` | whole steps |
 | Menu line | `menu_item`, `menu_switch` | check mark, name, shortcut |
@@ -88,6 +90,7 @@ Each kind of series has its own mark (`paint_kind`), different in shape and in c
 ## Behaviour
 
 - **Feedback**: the status bar shows what is under the pointer, progress with *Cancel*, or the last message for 8 seconds. Only errors come up over the image, and they stay until closed. All messages are kept in the *Messages* tab.
+- **Analyses** (*Compare*, *Beads*, *Unmixing*) are tabs of the dock. An empty one says what it is for and offers the first step.
 - **Undo** covers regions and the background region, per series, one step per drag.
 - **Waiting**: small copies of the images show at once; a spinner only where there is nothing to show yet. Work on data never blocks the window.
 - **Motion**: folding a section, 60 ms. Nothing else moves by itself unless *Play* or *Turn slowly* is on.

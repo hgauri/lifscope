@@ -153,6 +153,15 @@ fn crc32(data: &[u8]) -> u32 {
     !data.iter().fold(!0u32, |c, b| (0..8).fold(c ^ *b as u32, |c, _| if c & 1 == 1 { c >> 1 ^ 0xEDB88320 } else { c >> 1 }))
 }
 
+/// The drawing as pixels (RGBA, premultiplied), `w` wide.
+pub fn raster(svg: &str, w: u32) -> Result<(usize, usize, Vec<u8>), String> {
+    let tree = tree(svg)?;
+    let k = w as f32 / tree.size().width();
+    let mut map = tiny_skia::Pixmap::new(w, (tree.size().height() * k).round() as u32).ok_or("Nothing to draw")?;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(k, k), &mut map.as_mut());
+    Ok((map.width() as usize, map.height() as usize, map.take()))
+}
+
 /// Writes the figure as .svg or .png, by the ending of the name.
 pub fn save_figure(svg: &str, path: &Path, dpi: f64) -> Result<(), String> {
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
@@ -202,22 +211,49 @@ pub fn um_text(um: f64) -> String {
 pub fn save_picture(rgba: Vec<u8>, w: usize, h: usize, pixel_um: Option<f64>, path: &Path) -> Result<(), String> {
     let size = tiny_skia::IntSize::from_wh(w as u32, h as u32).ok_or("The picture is empty")?;
     let mut map = tiny_skia::Pixmap::from_vec(rgba, size).ok_or("The picture is damaged")?;
-    if let Some(px) = pixel_um {
-        let um = bar_length(px * w as f64);
-        let (len, u) = (um / px, (w.min(h) as f64 / 100.0).max(1.0));
-        let svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect x="{0}" y="{1}" width="{len}" height="{2}" fill="#fff"/><text x="{3}" y="{4}" fill="#fff" font-family="IBM Plex Sans" font-weight="600" font-size="{5}" text-anchor="middle">{6}</text></svg>"##,
-            w as f64 - len - 3.0 * u,
-            h as f64 - 4.0 * u,
-            u,
-            w as f64 - 3.0 * u - len / 2.0,
-            h as f64 - 5.5 * u,
-            4.5 * u,
-            um_text(um)
-        );
-        resvg::render(&tree(&svg)?, tiny_skia::Transform::identity(), &mut map.as_mut());
+    if pixel_um.is_some() {
+        note(&mut map, &Notes { pixel_um, ..Default::default() })?;
     }
     save_png(&map, path, None)
+}
+
+/// What is written on a picture.
+#[derive(Clone, Default)]
+pub struct Notes {
+    /// For the scale bar.
+    pub pixel_um: Option<f64>,
+    /// Time, depth or wavelength, at the top left.
+    pub stamp: String,
+    /// Names in their colours, at the top right.
+    pub names: Vec<(String, [u8; 3])>,
+}
+
+fn note(map: &mut tiny_skia::Pixmap, n: &Notes) -> Result<(), String> {
+    let (w, h) = (map.width() as usize, map.height() as usize);
+    let u = (w.min(h) as f64 / 100.0).max(1.0);
+    let mut svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" fill="#fff" font-family="IBM Plex Sans" font-weight="600" font-size="{}">"##, 4.5 * u);
+    if let Some(px) = n.pixel_um {
+        let um = bar_length(px * w as f64);
+        let len = um / px;
+        let (right, low) = (w as f64 - 3.0 * u, h as f64 - 4.0 * u);
+        let _ = write!(svg, r#"<rect x="{0}" y="{low}" width="{len}" height="{u}"/><text x="{1}" y="{2}" text-anchor="middle">{3}</text>"#, right - len, right - len / 2.0, low - 1.5 * u, um_text(um));
+    }
+    if !n.stamp.is_empty() {
+        let _ = write!(svg, r#"<text x="{}" y="{}">{}</text>"#, 3.0 * u, 6.5 * u, esc(&n.stamp));
+    }
+    for (i, (name, c)) in n.names.iter().enumerate() {
+        let _ = write!(svg, r##"<text x="{}" y="{}" text-anchor="end" fill="#{:02x}{:02x}{:02x}">{}</text>"##, w as f64 - 3.0 * u, (6.5 + 5.5 * i as f64) * u, c[0], c[1], c[2], esc(name));
+    }
+    resvg::render(&tree(&(svg + "</svg>"))?, tiny_skia::Transform::identity(), &mut map.as_mut());
+    Ok(())
+}
+
+/// RGBA pixels with notes written on them.
+pub fn annotate(rgba: Vec<u8>, w: usize, h: usize, n: &Notes) -> Result<Vec<u8>, String> {
+    let size = tiny_skia::IntSize::from_wh(w as u32, h as u32).ok_or("The picture is empty")?;
+    let mut map = tiny_skia::Pixmap::from_vec(rgba, size).ok_or("The picture is damaged")?;
+    note(&mut map, n)?;
+    Ok(map.take())
 }
 
 /// The whole series as recorded, as a TIFF hyperstack that ImageJ / Fiji opens with its channels, planes, times and pixel size.

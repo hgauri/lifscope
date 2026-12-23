@@ -14,9 +14,9 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let failed = self.log.iter().filter(|m| m.error).count();
                 let messages = if failed > 0 { format!("Messages ({failed} failed)") } else { "Messages".into() };
-                let mut options = vec![(Tab::Profile, "Profile".to_string()), (Tab::Results, "Results".into()), (Tab::Beads, "Beads".into()), (Tab::Messages, messages)];
+                let mut options = vec![(Tab::Profile, "Profile".to_string()), (Tab::Results, "Results".into()), (Tab::Compare, "Compare".into()), (Tab::Beads, "Beads".into()), (Tab::Messages, messages)];
                 if s.get().kind() == Kind::Lambda || self.settings.layout.tab == Tab::Unmixing {
-                    options.insert(3, (Tab::Unmixing, "Unmixing".into()));
+                    options.insert(4, (Tab::Unmixing, "Unmixing".into()));
                 }
                 if self.view == View::Volume {
                     options.remove(0);
@@ -27,6 +27,7 @@ impl App {
                     let actions: &[Action] = match self.settings.layout.tab {
                         Tab::Profile => &[Action::SaveGraph, Action::SaveCurves, Action::CopyCurves],
                         Tab::Results => &[Action::SaveResults, Action::CopyResults],
+                        Tab::Compare => &[Action::SaveGraph, Action::SaveResults, Action::CopyResults],
                         Tab::Beads | Tab::Unmixing => &[Action::SaveGraph, Action::SaveCurves, Action::SaveResults, Action::CopyResults],
                         Tab::Messages => &[],
                     };
@@ -46,6 +47,7 @@ impl App {
         match self.settings.layout.tab {
             Tab::Profile => self.graph_panel(ui, s, named),
             Tab::Results => self.results_table(ui, s),
+            Tab::Compare => self.compare_panel(ui, s),
             Tab::Beads => self.beads_panel(ui, s),
             Tab::Unmixing => self.unmixing_panel(ui, s),
             Tab::Messages => self.messages(ui),

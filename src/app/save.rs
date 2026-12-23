@@ -9,12 +9,27 @@ pub(super) struct Snapshot {
     path: Option<PathBuf>,
 }
 
+/// File and series as a name that every system allows.
+pub(super) fn safe_name(s: &SeriesRef) -> String {
+    let stem = s.file.path.file_stem().unwrap_or_default().to_string_lossy();
+    // an image is a file and its only series at once
+    let name = if s.file.picture && s.file.series.len() == 1 { s.get().path.clone() } else { format!("{stem}_{}", s.get().path) };
+    name.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect()
+}
+
+/// The graph of the profile, for a page.
+pub(super) fn profile_figure(s: &SeriesRef, lines: &[Line], set: &Settings) -> String {
+    let ions = if s.get().kind() == Kind::Lambda { &set.ions } else { &BTreeSet::new() };
+    let marks = ions.iter().filter_map(|i| crate::math::IONS.get(*i)).flat_map(|(ion, c, l)| l.iter().map(move |(nm, level)| (*nm, format!("{ion} {level}"), *c))).collect();
+    let o = &set.options;
+    let labels = Labels { x: App::axis_label(s.get()).into(), y: App::value_label(o).into(), y2: if o.compare == Compare::Ratio { "Ratio" } else { "Difference" }.into(), marks };
+    export::figure_svg(lines, &labels, o.sd, set.dark_figure, (120.0, 80.0))
+}
+
 impl App {
     /// Suggested name: file, series and what it shows, safe for every system.
     fn suggest(&self, s: &SeriesRef, what: &str, ext: &str) -> String {
-        let stem = s.file.path.file_stem().unwrap_or_default().to_string_lossy();
-        let name: String = format!("{stem}_{}{what}", s.get().path).chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
-        format!("{name}.{ext}")
+        format!("{}{what}.{ext}", safe_name(s))
     }
 
     pub(super) fn ask(&self, s: &SeriesRef, what: &str, kind: &str, ext: &str) -> Option<PathBuf> {
@@ -34,6 +49,9 @@ impl App {
     /// The curves or the results as a table, to a file or for pasting into Excel or Origin.
     pub(super) fn save_numbers(&mut self, ctx: &egui::Context, curves: bool, copy: bool) {
         let Some(s) = self.current() else { return };
+        if !copy && self.comparing() {
+            return self.save_comparison();
+        }
         let sep = if copy { '\t' } else { ',' };
         let text = match (self.analysis(), curves) {
             (true, true) => profile::table(&self.shown.lines, &self.shown.labels.x, sep),
@@ -67,11 +85,16 @@ impl App {
 
     /// Whether one of the analyses is open rather than the profile, so that its own numbers are saved.
     pub(super) fn analysis(&self) -> bool {
-        self.settings.layout.bottom && matches!(self.settings.layout.tab, Tab::Beads | Tab::Unmixing)
+        self.settings.layout.bottom && matches!(self.settings.layout.tab, Tab::Compare | Tab::Beads | Tab::Unmixing)
+    }
+
+    pub(super) fn comparing(&self) -> bool {
+        self.analysis() && self.settings.layout.tab == Tab::Compare
     }
 
     fn topic(&self) -> &'static str {
         match self.settings.layout.tab {
+            Tab::Compare if self.analysis() => "_comparison",
             Tab::Beads if self.analysis() => "_beads",
             Tab::Unmixing if self.analysis() => "_unmixing",
             _ => "",
@@ -79,14 +102,13 @@ impl App {
     }
 
     pub(super) fn figure(&self, s: &SeriesRef) -> String {
+        if self.comparing() {
+            return self.comparison_figure();
+        }
         if self.analysis() {
             return export::figure_svg(&self.shown.lines, &self.shown.labels, self.shown.sd, self.settings.dark_figure, (120.0, 80.0));
         }
-        let ions = if s.get().kind() == Kind::Lambda { &self.settings.ions } else { &BTreeSet::new() };
-        let marks = ions.iter().filter_map(|i| crate::math::IONS.get(*i)).flat_map(|(ion, c, l)| l.iter().map(move |(nm, level)| (*nm, format!("{ion} {level}"), *c))).collect();
-        let o = &self.settings.options;
-        let labels = Labels { x: Self::axis_label(s.get()).into(), y: Self::value_label(o).into(), y2: if o.compare == Compare::Ratio { "Ratio" } else { "Difference" }.into(), marks };
-        export::figure_svg(&self.lines, &labels, o.sd, self.settings.dark_figure, (120.0, 80.0))
+        profile_figure(s, &self.lines, &self.settings)
     }
 
     pub(super) fn save_graph(&mut self, ext: &str) {
@@ -139,11 +161,7 @@ impl App {
                 }
             });
         }
-        let on: Vec<(usize, &Channel)> = look.channels.iter().enumerate().filter(|c| c.1.on).collect();
-        let planes: Vec<Plane> = on.iter().map(|(ch, _)| data::plane(&PlaneKey { series: s.clone(), ch: *ch, k: look.k, t: look.t, reduce: 1 })).collect();
-        let layers: Vec<_> = planes.iter().zip(&on).map(|(p, (_, c))| (p, lut::table(c.lut, xs[look.k]), (c.lo, c.hi))).collect();
-        let first = planes.first().ok_or("No channel is switched on")?;
-        Ok((export::colourise(&layers), first.w, first.h))
+        merged(s, look, look.k, look.t, 1)
     }
 
     pub(super) fn save_stack(&mut self, ctx: &egui::Context) {

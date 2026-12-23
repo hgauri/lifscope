@@ -105,6 +105,7 @@ impl App {
     /// Close one file, or all of them.
     pub(super) fn close(&mut self, file: Option<Arc<Lif>>) {
         let goes = |f: &Arc<Lif>| file.as_ref().is_none_or(|x| Arc::ptr_eq(x, f));
+        self.keep();
         self.files.retain(|f| !goes(f));
         self.selected.retain(|s| !goes(&s.file));
         self.looks.retain(|s, _| !goes(&s.file));
@@ -260,7 +261,7 @@ impl App {
                 if at.is_some() || resp.hovered() {
                     p.rect_filled(r, 0.0, if at.is_some() { theme::SELECTED } else { theme::HOVER });
                 }
-                if let Some(l) = at.filter(|_| self.selected.len() > 1).and_then(|_| self.lines.iter().find(|l| l.label.starts_with(&s.get().name))) {
+                if let Some(l) = at.filter(|_| self.selected.len() > 1).and_then(|_| self.lines.iter().zip(&self.sources).find(|l| l.1.series == *s).map(|l| l.0)) {
                     p.rect_filled(Rect::from_min_size(r.min, vec2(3.0, r.height())), 0.0, theme::rgb(l.color));
                 }
                 let alone = s.file.picture && s.file.series.len() == 1;
@@ -275,7 +276,7 @@ impl App {
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, at.is_some(), &s.get().name));
                 if resp.clicked() {
                     let m = ui.input(|i| i.modifiers);
-                    self.select(s.clone(), m.command || m.shift);
+                    if m.shift && !self.selected.is_empty() { self.select_to(s) } else { self.select(s.clone(), m.command) }
                 }
                 let resp = if alone { resp.on_hover_text(s.file.path.display().to_string()) } else { resp };
                 resp.context_menu(|ui| {
@@ -294,6 +295,21 @@ impl App {
                 });
             }
         }
+    }
+
+    /// Everything of the same kind between the one selected last and this one.
+    fn select_to(&mut self, s: &SeriesRef) {
+        let all: Vec<SeriesRef> = self.rows().into_iter().filter_map(|r| if let Row::Series(s, _) = r { Some(s) } else { None }).collect();
+        let at = |s: &SeriesRef| all.iter().position(|x| x == s);
+        let (Some(a), Some(b)) = (self.selected.last().and_then(at), at(s)) else { return self.select(s.clone(), true) };
+        let kind = self.selected[0].get().kind();
+        let between: Vec<&SeriesRef> = if a <= b { all[a..=b].iter().collect() } else { all[b..=a].iter().rev().collect() };
+        for x in between {
+            if x.get().kind() == kind && !self.selected.contains(x) {
+                self.selected.push(x.clone());
+            }
+        }
+        self.after_select();
     }
 
     fn file_items(&mut self, ui: &mut Ui, f: &Arc<Lif>) {

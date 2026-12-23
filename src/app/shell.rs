@@ -24,7 +24,7 @@ impl App {
                 ui.menu_button("File", |ui| {
                     items(self, ui, &[&[OpenFiles, OpenFolder]]);
                     self.recent_menu(ui);
-                    items(self, ui, &[&[Sample, CloseAll], &[SaveView, SaveStack], &[SaveGraph, SaveGraphSvg, SaveCurves, SaveResults]]);
+                    items(self, ui, &[&[Sample, CloseAll], &[SaveView, SaveStack, ExportMovie, ExportMany], &[SaveGraph, SaveGraphSvg, SaveCurves, SaveResults]]);
                     theme::menu_switch(ui, &mut self.settings.dark_figure, "Dark background in saved graphs");
                     items(self, ui, &[&[], &[Quit]]);
                 });
@@ -34,7 +34,7 @@ impl App {
                     items(self, ui, &[&[AutoRange, FullRange]]);
                     self.channel_menu(ui);
                 });
-                ui.menu_button("Analyze", |ui| items(self, ui, &[&[Use(Tool::Rect), Use(Tool::Ellipse), Use(Tool::Hand)], &[ShowTab(Tab::Profile), ShowTab(Tab::Results), ShowTab(Tab::Beads)], &[FindBeads, FollowBeads, ClearBeads], &[ShowTab(Tab::Unmixing), Unmix], &[ClearRegions]]));
+                ui.menu_button("Analyze", |ui| items(self, ui, &[&[Use(Tool::Rect), Use(Tool::Ellipse), Use(Tool::Hand)], &[ShowTab(Tab::Profile), ShowTab(Tab::Results), ShowTab(Tab::Compare), ShowTab(Tab::Beads)], &[FindBeads, FollowBeads, ClearBeads], &[ShowTab(Tab::Unmixing), Unmix], &[ClearRegions]]));
                 let volume = self.can(Show(View::Volume));
                 ui.add_enabled_ui(volume, |ui| ui.menu_button("3D", |ui| self.volume_menu(ui)));
                 ui.menu_button("Window", |ui| items(self, ui, &[&[Left, Right, Bottom], &[ShowTab(Tab::Messages)], &[FullScreen, ResetLayout]]));
@@ -83,7 +83,7 @@ impl App {
         egui::TopBottomPanel::top("tools").exact_height(32.0).frame(theme::bar(theme::BAR)).show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                for (i, group) in [&[OpenFiles, OpenFolder][..], &[SaveView, CopyView, SaveGraph], &[Undo, Redo], &[Use(Tool::Hand), Use(Tool::Rect), Use(Tool::Ellipse), RemoveRegion], &[ZoomOut, ZoomIn, Fit, ActualSize], &[AutoRange]].iter().enumerate() {
+                for (i, group) in [&[OpenFiles, OpenFolder][..], &[SaveView, CopyView, SaveGraph, ExportMovie], &[Undo, Redo], &[Use(Tool::Hand), Use(Tool::Rect), Use(Tool::Ellipse), RemoveRegion], &[ZoomOut, ZoomIn, Fit, ActualSize], &[AutoRange]].iter().enumerate() {
                     if i > 0 {
                         theme::gap(ui);
                     }
@@ -198,6 +198,7 @@ impl App {
                 ui.add_space(8.0);
             };
             match d {
+                Dialog::Export => return self.export_dialog(ui),
                 Dialog::About => {
                     ui.set_width(380.0);
                     title(ui, concat!("LifScope ", env!("CARGO_PKG_VERSION")));
@@ -244,6 +245,7 @@ impl App {
                                 ("Click the graph", "Go to that point"),
                                 ("Shift+drag graph", "Combine a range"),
                                 ("Ctrl+click a series", "Compare it"),
+                                ("Shift+click a series", "Compare all up to it"),
                                 ("Drag in 3D", "Turn"),
                                 ("Shift+drag in 3D", "Move"),
                             ] {

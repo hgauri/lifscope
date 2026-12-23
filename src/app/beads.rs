@@ -527,6 +527,8 @@ impl App {
         let single: Vec<Line> = used.iter().map(|i| line("", [0; 3], rings.clone(), (0..o.rings).map(|j| value(*i, k, j)).collect())).collect();
         let mut l = mean_of(&single, rings.clone());
         let place = Self::plane_name(s.get(), &s.get().axis_values(), k);
+        let there = single.iter().filter(|l| l.y.iter().any(|v| v.is_finite())).count();
+        let who = if used.len() > 1 { format!("Mean of {there} beads") } else { who };
         l.label = if place.is_empty() { who } else { format!("{who}, {place}") };
         l.color = set.picked.map_or([232; 3], Self::bead_color);
         if used.len() == 1 {

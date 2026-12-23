@@ -1,13 +1,13 @@
 # LifScope
 
-**A fast viewer for Leica `.lif` files: lambda scans, channels, z-stacks and time series.**
+**A fast viewer for Leica `.lif` files and image stacks: lambda scans, channels, z-stacks and time series.**
 
 [![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ![A lambda scan of beads with two dyes: the scan in its true colours, two regions, and their emission spectra under a strip of band images](docs/images/lambda-scan.png)
 
-LifScope opens confocal files from Leica microscopes without LAS X. Draw a region and read its emission spectrum, intensity over time or depth profile at once, turn a z-stack in 3D, and save figures and numbers. It is one 6 MB Windows program, written in Rust, with nothing to install.
+LifScope opens confocal files from Leica microscopes without LAS X. Draw a region and read its emission spectrum, intensity over time or depth profile at once, turn a z-stack in 3D, and save figures and numbers. It is one 8 MB Windows program, written in Rust, with nothing to install.
 
 [**Download LifScope.exe**](LifScope.exe?raw=true) · [Quick start](#quick-start) · [What has changed](CHANGELOG.md)
 
@@ -18,9 +18,13 @@ LifScope opens confocal files from Leica microscopes without LAS X. Draw a regio
 - **Channels.** A histogram and display range for every detector, 19 colour maps, overlay or side by side.
 - **Z-stacks in 3D.** Maximum, mean, see-through and surface rendering on the graphics card, with clipping and true proportions.
 - **Time series.** Curves on the recorded frame times, exponential fits with half-times, and playback.
-- **Export.** PNG with a scale bar, ImageJ TIFF, graphs as PNG or SVG, curves and results as CSV.
+- **Unmixing.** Separate overlapping dyes with reference spectra from regions, CSV files or the scan itself, and see how well they explain every pixel.
+- **Beads.** Find and follow round beads, droplets or cells, and measure intensity, radial profiles and diffusion coefficients.
+- **Replicates.** Compare many images by one number each, grouped with SD or SEM, side by side or along an axis such as ionic radius.
+- **Images too.** TIFF, TIFF stacks, PNG and JPEG open next to `.lif` files.
+- **Export.** One series or all of them: PNG with a scale bar, ImageJ TIFF, movies (MP4, AVI, GIF), graphs as PNG or SVG, curves and results as CSV.
 
-**The display never changes the data.** Contrast, colours and zoom change only the display. Curves, tables and TIFF exports always use the counts as recorded, and your `.lif` files are only read, never written.
+**The display never changes the data.** Contrast, colours and zoom change only the display. Curves, tables and TIFF exports always use the counts as recorded, and your files are only read, never written.
 
 | Channels | Z-stack in 3D |
 |---|---|
@@ -28,15 +32,19 @@ LifScope opens confocal files from Leica microscopes without LAS X. Draw a regio
 
 ![Dye entering two beads: two regions, their curves and exponential fits](docs/images/time-series.png)
 
+| Unmixing | Beads |
+|---|---|
+| ![Two dyes separated in a lambda scan, with their reference spectra](docs/images/unmixing.png) | ![Numbered beads filling with dye, their diffusion coefficients and the fit for one of them](docs/images/beads.png) |
+
 *All pictures show the sample file that comes with the program. Its data is made up.*
 
 ## Quick start
 
 1. Download [LifScope.exe](LifScope.exe?raw=true) and double-click it. The program is not signed, so Windows may warn you the first time: choose *More info*, then *Run anyway*.
-2. Drop `.lif` files or a folder on the window. No data at hand? Choose *File > Open the sample*.
+2. Drop `.lif` files, images or a folder on the window. No data at hand? Choose *File > Open the sample*.
 3. Drag on the image to measure a region.
 
-It needs a graphics driver with OpenGL 3.3.
+It needs a graphics driver with OpenGL 3.3. Movies as MP4 also need [ffmpeg](https://ffmpeg.org); AVI and GIF do not.
 
 | To do this | Do that |
 |---|---|
@@ -45,7 +53,8 @@ It needs a graphics driver with OpenGL 3.3.
 | Go to a wavelength, depth or time | Slider below the image, click on the graph, or arrow keys |
 | Combine a range of images | Shift and drag on the graph |
 | Zoom, move | Scroll; hold Space and drag |
-| Compare series | Ctrl or Shift and click in the explorer |
+| Compare series | Ctrl and click in the explorer, or Shift and click for all in between |
+| Export many series | *File > Export several series* |
 | Switch the view | 1 one image, 2 gallery, 3 projection, 4 3D |
 
 F1 lists every shortcut.
@@ -61,7 +70,7 @@ It also builds and runs on Linux. macOS has not been tried.
 
 ## What it does not do
 
-It reads `.lif` only, not `.lof`, `.xlef` or TIFF. There is no spectral unmixing, phasor plot, particle finding, polygon region, annotation or movie export.
+It does not read `.lof` or `.xlef`. Beads have to be round; there are no polygon regions, phasor plots or annotations.
 
 ## Why it is fast
 
@@ -76,15 +85,19 @@ It reads `.lif` only, not `.lof`, `.xlef` or TIFF. There is no spectral unmixing
 | File | Does |
 |---|---|
 | `src/lif.rs` | `.lif` header and pixel layout, mosaics |
+| `src/tiff.rs`, `src/pictures.rs` | TIFF, PNG and JPEG |
 | `src/data.rs` | planes, regions, curves, combined images, volumes, background workers |
 | `src/math.rs`, `src/profile.rs` | peaks, fits, smoothing; the steps from raw curve to graph |
+| `src/beads.rs`, `src/diffusion.rs` | finding, following and measuring beads; diffusion into a sphere |
+| `src/unmix.rs` | unmixing, and spectra found in a scan |
+| `src/compare.rs` | replicates and their chart |
 | `src/gpu.rs`, `src/volume.frag` | textures, image and volume shaders |
 | `src/theme.rs` | the design system: colours, type, icons, controls ([DESIGN.md](DESIGN.md)) |
-| `src/app.rs`, `src/app/` | the window: `action` (every command, once), `shell` (menus, toolbar, status bar), `files` (explorer), `nav` (view and position), `stage` (images, 3D), `side` (properties), `dock` and `graph` (profile, results, messages), `save` |
-| `src/export.rs` | PNG, SVG, ImageJ TIFF |
+| `src/app.rs`, `src/app/` | the window: `action` (every command, once), `shell` (menus, toolbar, status bar), `files` (explorer), `nav` (view and position), `stage` (images, 3D), `side` (properties), `dock` and `graph` (profile, results, messages), `beads`, `unmixing`, `comparing`, `save`, `batch` (many series, movies) |
+| `src/export.rs`, `src/movie.rs` | PNG, SVG, ImageJ TIFF; MP4, AVI, GIF |
 | `src/demo.rs` | scripted checks: start with `LIFSCOPE_DEMO="until open; tour C:\out; quit"` to save a picture and the curves of every series |
 
-`cargo test` checks the results against stored reference values (`tests/reference.json`).
+`cargo test` checks the results against stored reference values (`tests/*.json`).
 
 </details>
 

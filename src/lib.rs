@@ -2,6 +2,7 @@
 #![allow(clippy::type_complexity)]
 pub mod app;
 pub mod beads;
+pub mod compare;
 pub mod data;
 mod demo;
 pub mod diffusion;
@@ -10,6 +11,7 @@ pub mod gpu;
 pub mod lif;
 pub mod lut;
 pub mod math;
+pub mod movie;
 pub mod pictures;
 pub mod profile;
 pub mod sample;

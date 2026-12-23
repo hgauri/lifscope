@@ -216,13 +216,18 @@ pub fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 /// A number to drag or type, on the same dark ground as every other input.
 pub fn number(ui: &mut Ui, width: f32, value: egui::DragValue) -> Response {
-    ui.scope(|ui| {
-        let v = &mut ui.visuals_mut().widgets;
-        v.inactive.weak_bg_fill = FIELD;
-        v.hovered.weak_bg_fill = FIELD;
-        ui.add_sized(vec2(width, CONTROL), value)
-    })
-    .inner
+    // not in a scope of its own, which would keep a row from wrapping
+    let before = ui.visuals().widgets.clone();
+    let v = &mut ui.visuals_mut().widgets;
+    (v.inactive.weak_bg_fill, v.hovered.weak_bg_fill) = (FIELD, FIELD);
+    let r = ui.add_sized(vec2(width, CONTROL), value);
+    ui.visuals_mut().widgets = before;
+    r
+}
+
+/// A short text to type.
+pub fn number_text(ui: &mut Ui, width: f32, text: &mut String, hint: &str) -> Response {
+    ui.add_sized([width, CONTROL], egui::TextEdit::singleline(text).hint_text(hint))
 }
 
 /// A drop-down over a list of values.
@@ -386,7 +391,6 @@ pub enum Icon {
     Cuboid,
     Unmix,
     Film,
-    Bars,
 }
 
 impl Icon {
@@ -434,7 +438,6 @@ impl Icon {
             Icon::Scaling => '\u{e2ec}',
             Icon::Unmix => '\u{e440}',
             Icon::Film => '\u{e0d0}',
-            Icon::Bars => '\u{e2a3}',
             Icon::Cuboid => '\u{e524}',
         }
     }

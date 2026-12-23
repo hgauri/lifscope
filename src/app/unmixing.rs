@@ -141,7 +141,7 @@ impl App {
     /// The curves of the profile as they were measured, without scaling or subtraction, as the pixels are not scaled either.
     pub(super) fn references_from_curves(&mut self) {
         let Some((s, ..)) = self.mix_target() else { return };
-        for (label, _, key) in self.wanted_curves(&s) {
+        for (label, _, key) in wanted_curves(&self.selected, &self.looks[&s]) {
             if let Some(c) = self.curves.get(&key).cloned() {
                 self.add_reference(label, key.series.get().axis_values(), c.mean.clone());
             }
