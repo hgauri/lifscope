@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LifScope — Microscopy viewer and releases</title>
+<link rel="icon" href="lifscope.ico">
+<link rel="stylesheet" href="site.css"><body id="top">
+<header><div class="wrap bar">
+<a class="brand" href="#top"><img src="lifscope.ico" alt="">LifScope</a>
+<nav><a href="#gallery">Explore</a><a href="#guide">Quick start</a><a href="#releases">Releases</a></nav>
+<div class="actions"><a class="row" href="https://github.com/hgauri/lifscope"><svg viewBox="0 0 24 24" class="fill"><path d="M12 1a11 11 0 0 0-3.48 21.44c.55.1.75-.24.75-.53v-2.05c-3.06.67-3.71-1.3-3.71-1.3-.5-1.28-1.22-1.62-1.22-1.62-1-.68.08-.67.08-.67 1.1.08 1.68 1.14 1.68 1.14.98 1.68 2.57 1.19 3.2.91.1-.71.38-1.19.7-1.46-2.44-.28-5.01-1.22-5.01-5.44 0-1.2.43-2.18 1.13-2.95-.11-.28-.49-1.4.11-2.91 0 0 .93-.3 3.03 1.13a10.5 10.5 0 0 1 5.52 0c2.1-1.43 3.02-1.13 3.02-1.13.61 1.51.23 2.63.12 2.91.7.77 1.13 1.75 1.13 2.95 0 4.23-2.58 5.16-5.03 5.43.4.34.75 1.01.75 2.04v3.02c0 .29.2.63.76.53A11 11 0 0 0 12 1"/></svg>GitHub</a>
+<button class="circle" id="theme" aria-label="Dark theme" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a8 8 0 0 0 10 10Z"/></svg></button></div></div></header>
+<div class="wrap">
+
+<div class="hero"><div class="intro">
+<h1>LifScope</h1>
+<p class="lead">A microscopy viewer for Leica .lif and Zeiss&nbsp;.czi files. Measure spectra, explore 3D stacks and track changes over time.</p>
+<div class="row downloads">
+<a class="btn" href="https://github.com/hgauri/lifscope/releases/download/v1.2.0/LifScope-1.2.0-windows-x64.zip"><svg class="fill" viewBox="0 0 24 24"><path d="M2 4l9-1.2V11H2zm10.5-1.4L23 1v10H12.5zM2 12.5h9V21l-9-1.3zm10.5 0H23V23l-10.5-1.7z"/></svg>Download for Windows</a>
+<a class="btn" href="https://github.com/hgauri/lifscope/releases/download/v1.2.0/LifScope-1.2.0-macos-arm64.zip"><svg class="fill" viewBox="0 0 24 24"><path d="M17 1c0 3-2.1 5.3-5 5.3C12 3.6 14.5 1 17 1M21 8.5c-4 2.6-3.1 7.3.6 8.8-1 2.8-3.1 6-5.2 6-1.6 0-2.3-1-4.2-1s-2.9 1-4.3 1C5 23.3 1.8 17 2.3 12.5 2.7 8.3 6 5.9 9 6.6l3.1 1c2.9-.8 5.9-2.9 8.9.9"/></svg>Download for Mac</a></div>
+
+<div class="meta"><a href="#releases">Version 1.2.0</a> · <a href="#guide">System requirements</a></div></div>
+<figure class="spectrum"><canvas width="1440" height="1100" aria-label="Illustration of five spectral bands from violet to red"></canvas>
+<figcaption>Simulated lambda scan <button id="merge" class="row" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><span>Merge bands</span></button></figcaption></figure>
+</div></div>
+<div class="lower"><main class="wrap">
+<section id="gallery"><div id="tabs" aria-label="Sample views" role="group"></div>
+<div class="showcase"><div><h2 id="headline"></h2><p id="description" aria-live="polite"></p>
+<div class="row controls"><button id="prev" aria-label="Previous screenshot" class="circle"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+<button id="next" aria-label="Next screenshot" class="circle"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button><span id="count"></span></div></div>
+<figure><button id="expand" aria-label="Enlarge screenshot"><img id="shot" src="lambda-scan.png" alt="Lambda scan of fluorescent beads with two emission spectra"></button>
+
+<figcaption><span id="caption"></span><button id="enlarge" class="row">Enlarge <svg viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></svg></button></figcaption></figure></div></section>
+<section id="guide"><div class="row heading"><h2>Quick start</h2><a class="link" href="https://github.com/hgauri/lifscope#quick-start">Read the guide ↗</a></div>
+<div class="steps"><div><h3>1. Check your system</h3><p>Use 64-bit Windows 10 or later with OpenGL 3.3, or macOS 11 or later on Apple silicon. Intel Macs aren’t supported.</p></div><div><h3>2. Verify the download</h3><p>The app is unsigned. Compare the ZIP’s SHA-256 with the <a class="link" href="https://github.com/hgauri/lifscope/releases/tag/v1.2.0">published checksum</a> before extracting it. Run LifScope.exe or move LifScope to Applications.</p></div><div><h3>3. Measure a region</h3><p>Drop a local file on the window or choose File → Open the sample to try the synthetic data shown above. Drag across an image to measure a region.</p></div></div></section><section id="releases"><div class="row heading"><h2>Release notes</h2><a class="row link" href="https://github.com/hgauri/lifscope/blob/main/CHANGELOG.md">Full changelog <svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+<details open><summary><div class="version">v1.2.0 <span>Latest</span><time>Dec 23, 2026</time></div><strong>Mac support for Apple silicon</strong></summary><p class="notes">LifScope now runs on Macs with an M1 chip or later. Use Command for shortcuts and Control–Command–F for full screen. LifScope also finds ffmpeg installed through Homebrew or MacPorts.</p></details>
+<details><summary><div class="version">v1.1.0<time>Dec 23, 2026</time></div><strong>More accurate measurements in tiled scans</strong></summary><p class="notes">Gaps between tiles no longer count as zero in measurements. Results for regions spanning gaps may change. Damaged data leaves a blank value with an explanation, and exports can no longer overwrite an open recording.</p></details>
+<details><summary><div class="version">v1.0.0<time>Dec 23, 2026</time></div><strong>Zeiss CZI support</strong></summary><p class="notes">Open Zeiss spectral scans, stacks, time series and tiled images. Browse each position on a well plate as a separate series and inspect the acquisition settings recorded in the file.</p></details>
+</section>
+</main><footer class="wrap"><a href="#top">LifScope ↑</a><a href="https://github.com/hgauri/lifscope/blob/main/LICENSE">MIT License</a></footer>
+<dialog id="zoom"><div class="row"><span id="title"></span><button class="circle" aria-label="Close" id="closeZoom">✕</button></div><img id="large" src="lambda-scan.png" alt=""></dialog>
+</div><script src="site.js"></script></body></html>
+
